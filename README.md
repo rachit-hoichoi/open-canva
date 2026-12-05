@@ -58,8 +58,15 @@ routings, images with filters and crop fit, and frames with clipping paths.
 
 ### Text
 A font picker with curated pairings; size, weight, style, case, alignment and
-lists; letter-spacing, line-height and curve; and all ten observed effects —
-drop, lift, hollow, splice, outline, echo, glitch, neon and background.
+lists; letter-spacing and line-height behind a Spacing popover; and all ten
+observed effects — drop, lift, hollow, splice, outline, echo, glitch, neon and
+background.
+
+Curved text rides a real circular baseline whose **arc length equals the
+element width**, so the glyphs keep their size as the slider moves — the box
+bends, the type does not rescale. The same routine in `@open-canva/core` draws
+the canvas and the exported SVG, so a curve cannot look like one thing on
+screen and another in the downloaded file.
 
 ### Brand kit
 Colours, heading/subheading/body fonts and logos, wired through to every colour
@@ -147,6 +154,14 @@ Also in the editor under **Help**.
 Per-page speaker notes, a presentation timer (count-up, or down from
 5/10/20/45 min), and a grid view of every page with scaled thumbnails.
 
+### When something goes wrong
+A render crash would otherwise unmount the whole tree and leave a blank page
+with the unsaved document still in memory and no way to reach it. An error
+boundary wraps the app and offers the one recovery that matters first —
+**download a copy** — because the store lives outside React and survives the
+crash. *Try again* clears the selection and remounts, which is usually enough,
+since most render faults come from one element's own props.
+
 ## Not implemented
 
 Stated rather than stubbed silently — the panels that would host these say so on
@@ -228,7 +243,7 @@ packages/core      the editor's rules. No React, no DOM.
                    lib/      geometry (rotation-aware transforms, snapping),
                              timeline (trim/split/ripple/snap),
                              audio (gain, scheduling, peaks, looping),
-                             shapes, templates
+                             curve (curved-text baselines), shapes, templates
 packages/render    design → SVG / PNG / JPG / PDF. Browser APIs, no framework.
 packages/api       DesignStore: the persistence boundary, with localStorage
                    and HTTP implementations.
@@ -257,7 +272,7 @@ change in `core` hot-reloads in the editor.
 ```bash
 npm run dev         # the editor
 npm run build       # every package, cached by turbo
-npm run test        # headless assertions: geometry, timeline, api
+npm run test        # headless assertions: geometry, timeline, audio, curve, api
 npm run typecheck   # all six packages
 npm run check       # typecheck + test
 ```
@@ -275,6 +290,7 @@ directly, which keeps the dependency count down and the feedback immediate.
 | [`geometry.test.mjs`](packages/core/src/lib/geometry.test.mjs) | Property tests over the transform maths: resizing from every handle at rotations 0…330° must hold the opposite corner within 0.5 px, and rotated hit testing must agree with the rendered box. |
 | [`timeline.test.mjs`](packages/core/src/lib/timeline.test.mjs) | Split halves tile the original exactly at any speed; trims clamp to the source bounds and are reversible; snapping engages only inside the threshold and never against the clip itself; ripple delete closes the gap on its own track only. |
 | [`audio.test.mjs`](packages/core/src/lib/audio.test.mjs) | Fade curves hit their endpoints exactly and stay continuous where fade-in and fade-out overlap; a seek into a sped-up clip lands on the right source offset; peaks resample by maximum so a transient survives zooming out; looping tiles the target with no gaps and a faded seam. |
+| [`curve.test.mjs`](packages/core/src/lib/curve.test.mjs) | The curved-text baseline's arc length equals the element width at every curve amount, so glyphs never rescale as the slider moves; the ends stay level and centred; the large-arc flag flips exactly at the half circle, where the chord starts narrowing again while the sweep keeps growing; every coordinate is finite across the whole slider range. |
 | [`store.test.mjs`](packages/api/src/store.test.mjs) | Round-trip, newest-first ordering, a corrupt index not hiding the documents, and quota exhaustion surfacing as a typed error rather than a silent loss. |
 
 CI runs typecheck, tests, build and `npm audit --omit=dev --audit-level=high` on

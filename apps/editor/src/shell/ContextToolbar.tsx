@@ -2,6 +2,7 @@ import {
   Bold, Italic, Underline, Strikethrough, CaseSensitive, List, ListOrdered,
   AlignLeft, AlignCenter, AlignRight, AlignJustify, Minus, Plus, Sparkles,
   LayoutPanelTop, Blend, PaintBucket, Palette, Copy, ChevronDown, Wand2, Crop, Trash2,
+  AlignVerticalSpaceAround,
 } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { useSelectedElements } from "@/store/hooks";
@@ -168,11 +169,90 @@ function TextControls({ el }: { el: TextElement }) {
         {el.listStyle === "number" ? <ListOrdered /> : <List />}
       </Toggle>
 
+      {/* Spacing lives behind its own popover, as observed: two sliders that
+          were already in the model and already rendered and exported, but
+          which nothing in the interface could set. */}
+      <Popover
+        width={248}
+        trigger={
+          <button
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-fg hover:bg-[var(--hover-layer)]"
+            title="Spacing"
+          >
+            <AlignVerticalSpaceAround className="size-4" /> Spacing
+          </button>
+        }
+      >
+        {() => <SpacingPopover el={el} />}
+      </Popover>
+
       <Divider />
       <Pill onClick={() => setSidePanel("effects")} active={sidePanel === "effects"}>
         <Wand2 className="size-4" /> Effects
       </Pill>
     </>
+  );
+}
+
+/** Letter spacing (em) and line height (multiple), with a reset for each. */
+function SpacingPopover({ el }: { el: TextElement }) {
+  const up = useEditor((s) => s.updateSelected);
+  return (
+    <div className="flex flex-col gap-3 p-3">
+      <SpacingSlider
+        label="Letter spacing"
+        min={-20} max={100} step={1}
+        // Stored in em; the slider works in hundredths so the step is a
+        // sensible size at any font size.
+        value={Math.round(el.letterSpacing * 100)}
+        display={el.letterSpacing.toFixed(2)}
+        onChange={(v) => up({ letterSpacing: v / 100 } as Partial<TextElement>, true)}
+        onReset={() => up({ letterSpacing: 0 } as Partial<TextElement>)}
+      />
+      <SpacingSlider
+        label="Line spacing"
+        // Step 1, not 5: a template at 1.02 cannot be represented on a
+        // coarser scale, so the thumb would snap to 1.00 and report a value
+        // the element does not have.
+        min={50} max={300} step={1}
+        value={Math.round(el.lineHeight * 100)}
+        display={el.lineHeight.toFixed(2)}
+        onChange={(v) => up({ lineHeight: v / 100 } as Partial<TextElement>, true)}
+        onReset={() => up({ lineHeight: 1.25 } as Partial<TextElement>)}
+      />
+    </div>
+  );
+}
+
+function SpacingSlider({
+  label, min, max, step, value, display, onChange, onReset,
+}: {
+  label: string; min: number; max: number; step: number;
+  value: number; display: string;
+  onChange: (v: number) => void; onReset: () => void;
+}) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <button
+          className="text-[12px] text-fg-muted hover:text-fg"
+          onClick={onReset}
+          title={`Reset ${label.toLowerCase()}`}
+        >
+          {label}
+        </button>
+        <span className="text-[12px] tabular-nums text-fg">{display}</span>
+      </div>
+      <input
+        type="range"
+        min={min} max={max} step={step} value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        // One history entry per drag, not one per pixel of travel.
+        onPointerUp={() => useEditor.getState().commit()}
+        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
+        aria-label={label}
+      />
+    </div>
   );
 }
 

@@ -8,6 +8,7 @@ export * from "./model/types.ts";
 export * from "./model/factory.ts";
 export * from "./lib/geometry.ts";
 export * from "./lib/shapes.ts";
+export * from "./lib/curve.ts";
 export * from "./lib/templates.ts";
 
 // `timeline` also exports a `uid`, which would collide with the factory's.

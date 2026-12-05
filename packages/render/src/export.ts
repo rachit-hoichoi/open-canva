@@ -1,4 +1,5 @@
 import type { AnyElement, DesignDoc, ImageElement, Page, TextElement } from "@open-canva/core";
+import { curvedTextPath, curveAnchor } from "@open-canva/core";
 import { shapePath } from "@open-canva/core";
 
 export type ExportFormat = "png" | "jpg" | "svg" | "pdf";
@@ -111,19 +112,60 @@ function textToSvg(e: TextElement): string {
     e.textCase === "lower" ? t.toLowerCase() :
     e.textCase === "title" ? t.replace(/\b\w/g, (c) => c.toUpperCase()) : t;
 
+  // `fill` is written once, below. Emitting it here as well produced a
+  // duplicate attribute, which is not well-formed XML: the whole SVG failed
+  // to parse and every export silently produced nothing.
   const stroke =
-    e.effect.type === "hollow" ? ` stroke="${e.color}" stroke-width="${(e.effect.thickness / 100) * (e.fontSize / 12)}" fill="none"` :
+    e.effect.type === "hollow" ? ` stroke="${e.color}" stroke-width="${(e.effect.thickness / 100) * (e.fontSize / 12)}"` :
     e.effect.type === "outline" ? ` stroke="${e.effect.color}" stroke-width="${(e.effect.thickness / 100) * (e.fontSize / 12)}" paint-order="stroke"` : "";
+
+  // Hollow is an outline with no interior, so the glyph fill is dropped.
+  const fill = e.effect.type === "hollow" ? "none" : e.color;
+
+  const common =
+    `font-family="${esc(e.fontFamily)}, Inter, sans-serif" font-size="${e.fontSize}" font-weight="${e.fontWeight}"${
+      e.italic ? ' font-style="italic"' : ""
+    } fill="${fill}"${stroke}${deco ? ` text-decoration="${deco}"` : ""} letter-spacing="${e.letterSpacing * e.fontSize}"`;
+
+  // Curved text rides a baseline arc, so it cannot use tspans at fixed y
+  // positions. The arc comes from the same core routine the canvas uses, which
+  // is what keeps the exported file identical to what was on screen.
+  if (e.curve !== 0) {
+    const blockTop = -((lines.length - 1) * lh) / 2;
+    const { startOffset, anchor: curveAnchorName } = curveAnchor(e.align);
+    const paths: string[] = [];
+    const texts: string[] = [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const p = curvedTextPath(e.w, e.h, e.curve, e.fontSize, blockTop + i * lh);
+      if (!p) continue;
+      const id = `c_${e.id}_${i}`;
+      paths.push(`<path id="${esc(id)}" d="${p.d}" fill="none"/>`);
+      texts.push(
+        `<text ${common} text-anchor="${curveAnchorName}">` +
+        `<textPath href="#${esc(id)}" startOffset="${startOffset}">${esc(caseFn(lines[i])) || " "}</textPath>` +
+        `</text>`,
+      );
+    }
+
+    if (paths.length) {
+      // The arc is authored in the element's own coordinate space, so the
+      // group carries the translation to the element's position; `transform`
+      // on the group also keeps rotation applying to the whole curved block.
+      const rot = e.rotation ? ` rotate(${e.rotation} ${e.w / 2} ${e.h / 2})` : "";
+      return `<g transform="translate(${e.x} ${e.y})${rot}"${e.opacity !== 1 ? ` opacity="${e.opacity}"` : ""}>` +
+        `<defs>${paths.join("")}</defs>${texts.join("")}</g>`;
+    }
+    // A curve that rounds to nothing falls through to straight text below.
+  }
 
   const tspans = lines
     .map((l, i) => `<tspan x="${tx}" y="${(first + i * lh).toFixed(2)}">${esc(caseFn(l)) || " "}</tspan>`)
     .join("");
 
-  return `<text font-family="${esc(e.fontFamily)}, Inter, sans-serif" font-size="${e.fontSize}" font-weight="${e.fontWeight}"${
-    e.italic ? ' font-style="italic"' : ""
-  } fill="${e.color}"${stroke} text-anchor="${anchor}"${deco ? ` text-decoration="${deco}"` : ""} letter-spacing="${
-    e.letterSpacing * e.fontSize
-  }"${transform(e)}${e.opacity !== 1 ? ` opacity="${e.opacity}"` : ""}>${tspans}</text>`;
+  return `<text ${common} text-anchor="${anchor}"${transform(e)}${
+    e.opacity !== 1 ? ` opacity="${e.opacity}"` : ""
+  }>${tspans}</text>`;
 }
 
 /** Rasterise an SVG string to a canvas at `scale`. */

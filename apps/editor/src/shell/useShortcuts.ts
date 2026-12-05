@@ -71,12 +71,18 @@ export function useShortcuts() {
       if (mod && e.key === "Enter") { s.addPage(); e.preventDefault(); return; }
       if (mod && e.key.toLowerCase() === "d") { s.duplicateSelected(); e.preventDefault(); return; }
       if (mod && e.key.toLowerCase() === "a") { s.selectAll(); e.preventDefault(); return; }
+      // saveCurrent reports into the store, so a failure here surfaces in the
+      // topbar exactly as it does from the File menu.
       if (mod && e.key.toLowerCase() === "s") { void saveCurrent(); e.preventDefault(); return; }
       if (mod && e.key.toLowerCase() === "g") {
         e.shiftKey ? s.ungroupSelection() : s.groupSelection();
         e.preventDefault(); return;
       }
-      if (mod && e.altKey && e.key.toLowerCase() === "l") {
+      // ⌥⇧L, as the context menu and the README both advertise. This was
+      // bound to ⌥⌘L, so the documented combination did nothing.
+      // `e.key` under Option on macOS is the composed character, not "l", so
+      // match on `e.code` instead.
+      if (e.altKey && e.shiftKey && !mod && e.code === "KeyL") {
         const locked = s.selected().every((x) => x.locked);
         s.updateSelected({ locked: !locked });
         e.preventDefault(); return;
@@ -133,8 +139,23 @@ export function useShortcuts() {
       if (mod && e.key === "0") { s.requestFit(); e.preventDefault(); return; }
 
       // ——— pages ———
-      if (e.key === "PageDown") { s.setPageIndex(s.pageIndex + 1); e.preventDefault(); return; }
-      if (e.key === "PageUp") { s.setPageIndex(s.pageIndex - 1); e.preventDefault(); return; }
+      // In a video document the timeline drives pageIndex from the playhead,
+      // so setting the index alone was reverted on the next frame. Move the
+      // playhead to the target scene instead and let the page follow.
+      if (e.key === "PageDown" || e.key === "PageUp") {
+        const delta = e.key === "PageDown" ? 1 : -1;
+        const target = Math.max(0, Math.min(s.doc.pages.length - 1, s.pageIndex + delta));
+        if (s.doc.video) {
+          const page = s.doc.pages[target];
+          const clip = (s.doc.clips ?? []).find((c) => c.kind === "scene" && c.pageId === page?.id);
+          s.setPlaying(false);
+          // +1ms so the playhead lands inside the scene, not on its exclusive
+          // boundary with the one before.
+          if (clip) s.setPlayhead(clip.start + 0.001);
+        }
+        s.setPageIndex(target);
+        e.preventDefault(); return;
+      }
 
       // ——— single-key tools (Canva uses T for text, R rect, L line) ———
       if (!mod && !e.altKey) {

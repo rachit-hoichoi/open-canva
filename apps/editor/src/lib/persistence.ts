@@ -28,12 +28,15 @@ export async function saveCurrent(): Promise<SaveResult> {
   const doc = useEditor.getState().doc;
   try {
     await store.save(doc);
+    // Reporting the outcome into the store, rather than returning it and
+    // trusting each caller, is what stops a keyboard shortcut from quietly
+    // swallowing a failure the menu would have shown.
+    useEditor.getState().markSaved(null);
     return { ok: true };
   } catch (e) {
-    return {
-      ok: false,
-      message: e instanceof StoreError ? e.message : "Could not save this design.",
-    };
+    const message = e instanceof StoreError ? e.message : "Could not save this design.";
+    useEditor.getState().markSaved(message);
+    return { ok: false, message };
   }
 }
 

@@ -24,6 +24,15 @@ export type MenuEntry =
       danger?: boolean;
       submenu?: MenuEntry[];
       onSelect?: () => void;
+      /**
+       * What kind of control the row is.
+       *
+       * "action" (the default) just does something. "checkbox" is an
+       * independent on/off — a screen reader needs to hear its state, and a
+       * plain `menuitem` has none to announce, so a toggle rendered as one is
+       * silent about whether it is on. "radio" is one choice out of a set.
+       */
+      control?: "action" | "checkbox" | "radio";
     };
 
 export function Menu({
@@ -115,7 +124,14 @@ export function MenuSurface({
             return (
               <button
                 key={i}
-                role="menuitem"
+                role={
+                  e.control === "checkbox" ? "menuitemcheckbox" :
+                  e.control === "radio" ? "menuitemradio" : "menuitem"
+                }
+                // Only a checkbox/radio row carries a checked state; leaving
+                // it undefined on a plain action keeps it out of the a11y tree
+                // rather than reporting a meaningless "false".
+                aria-checked={e.control ? !!e.selected : undefined}
                 disabled={e.disabled}
                 onMouseEnter={(ev) => {
                   if (!e.submenu) return setSub(null);

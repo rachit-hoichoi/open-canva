@@ -27,6 +27,7 @@ export function Stage() {
   const panY = useEditor((s) => s.panY);
   const editingTextId = useEditor((s) => s.editingTextId);
   const showGuides = useEditor((s) => s.showGuides);
+  const showRulers = useEditor((s) => s.showRulers);
   const fitRequested = useEditor((s) => s.fitRequested);
   const tool = useEditor((s) => s.tool);
 
@@ -297,6 +298,8 @@ export function Stage() {
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
     >
+      {showRulers && <Rulers width={doc.width} height={doc.height} zoom={zoom} panX={panX} panY={panY} />}
+
       {/* page */}
       <div
         className="absolute shadow-[0_2px_8px_rgba(0,0,0,0.08),0_12px_32px_rgba(0,0,0,0.10)]"
@@ -504,5 +507,68 @@ function TextEditor({ el }: { el: TextElement }) {
         padding: 0, margin: 0, overflow: "hidden",
       }}
     />
+  );
+}
+
+/**
+ * Rulers along the top and left edges, in design units.
+ *
+ * `showRulers` existed in the store and in the File menu but nothing read it,
+ * so the menu entry was a toggle that did nothing. The tick ladder is the
+ * timeline's idea reused: pick a step that keeps labels about 80px apart, so
+ * the rulers stay readable from 10% to 500% zoom.
+ */
+function Rulers({
+  width, height, zoom, panX, panY,
+}: { width: number; height: number; zoom: number; panX: number; panY: number }) {
+  const SIZE = 18;
+  const ladder = [1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500];
+  const step = ladder.find((v) => v * zoom >= 80) ?? ladder[ladder.length - 1];
+
+  const ticks = (extent: number) => {
+    const out: number[] = [];
+    for (let v = 0; v <= extent; v += step) out.push(v);
+    return out;
+  };
+
+  return (
+    <div className="pointer-events-none absolute inset-0 z-30" aria-hidden>
+      {/* top */}
+      <div
+        className="absolute left-0 top-0 w-full border-b border-[var(--border)] bg-[var(--raised)]"
+        style={{ height: SIZE }}
+      >
+        {ticks(width).map((v) => (
+          <span key={v} className="absolute top-0 h-full" style={{ left: panX + v * zoom }}>
+            <span className="absolute bottom-0 h-1.5 w-px bg-[var(--track-strong)]" />
+            <span className="absolute left-1 top-0.5 text-[9px] text-fg-subtle tabular-nums">{v}</span>
+          </span>
+        ))}
+      </div>
+
+      {/* left */}
+      <div
+        className="absolute left-0 top-0 h-full border-r border-[var(--border)] bg-[var(--raised)]"
+        style={{ width: SIZE }}
+      >
+        {ticks(height).map((v) => (
+          <span key={v} className="absolute left-0 w-full" style={{ top: panY + v * zoom }}>
+            <span className="absolute right-0 h-px w-1.5 bg-[var(--track-strong)]" />
+            <span
+              className="absolute left-0.5 top-1 origin-top-left -rotate-90 text-[9px] text-fg-subtle tabular-nums"
+              style={{ transformOrigin: "0 0", translate: "0 14px" }}
+            >
+              {v}
+            </span>
+          </span>
+        ))}
+      </div>
+
+      {/* corner */}
+      <div
+        className="absolute left-0 top-0 border-b border-r border-[var(--border)] bg-[var(--raised)]"
+        style={{ width: SIZE, height: SIZE }}
+      />
+    </div>
   );
 }

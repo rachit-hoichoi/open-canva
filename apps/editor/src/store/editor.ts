@@ -53,6 +53,18 @@ interface EditorState {
   /** master output gain, 0..1 — the timeline's own mute */
   masterVolume: number;
 
+  /**
+   * Save state, owned here rather than by the TopBar.
+   *
+   * It was local component state, which meant only the title field could mark
+   * the document dirty and only an explicit File → Save could mark it clean:
+   * a canvas edit left the badge reading "All changes saved" forever, and a
+   * title edit left it stuck on "Unsaved changes" even after the autosave had
+   * written. Every writer now goes through `markDirty` / `markSaved`.
+   */
+  dirty: boolean;
+  saveError: string | null;
+
   // timeline (video docs)
   /** playhead position in seconds */
   playhead: number;
@@ -143,6 +155,9 @@ interface EditorState {
   /** give a video document its tracks, if a resize left it without any */
   ensureTimeline: () => void;
 
+  markDirty: () => void;
+  markSaved: (error?: string | null) => void;
+
   // ——— audio ———
   addAudioAsset: (a: AudioAsset) => void;
   removeAudioAsset: (id: string) => void;
@@ -199,6 +214,8 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   audioAssets: [],
   masterVolume: 1,
+  dirty: false,
+  saveError: null,
 
   playhead: 0,
   playing: false,
@@ -219,11 +236,17 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
 
   /** Push the current doc onto the undo stack. Call BEFORE mutating. */
+  /**
+   * Push an undo entry. Every mutation that is worth undoing passes through
+   * here, which makes it the one honest place to mark the document dirty —
+   * the save badge would otherwise only ever notice title edits.
+   */
   commit: () => {
     const s = get();
     set({
       past: [...s.past, snap(s)].slice(-HISTORY_LIMIT),
       future: [],
+      dirty: true,
     });
   },
 
@@ -260,7 +283,28 @@ export const useEditor = create<EditorState>((set, get) => ({
     });
   },
 
-  setDoc: (d) => set({ doc: d, pageIndex: 0, selection: [], past: [], future: [] }),
+  /**
+   * Adopt a document from outside: a restored autosave or an imported JSON
+   * file.
+   *
+   * Repaired on the way in rather than guarded at every read. A document with
+   * no `pages` array — an older save, a hand-edited file, a truncated import —
+   * made `doc.pages[pageIndex]` undefined and crashed the canvas on
+   * `page.elements`, white-screening the editor with no way back. One page is
+   * the minimum a design can be.
+   */
+  setDoc: (d) => {
+    const pages = Array.isArray(d.pages) && d.pages.length ? d.pages : [makePage()];
+    const doc: DesignDoc = {
+      ...d,
+      pages,
+      // An element list is assumed to exist everywhere downstream.
+      ...(pages.some((p) => !Array.isArray(p.elements))
+        ? { pages: pages.map((p) => (Array.isArray(p.elements) ? p : { ...p, elements: [] })) }
+        : {}),
+    };
+    set({ doc, pageIndex: 0, selection: [], past: [], future: [] });
+  },
 
   newDoc: (presetKey) => {
     set({ doc: makeDoc(presetKey), pageIndex: 0, selection: [], past: [], future: [], fitRequested: Date.now() });
@@ -329,10 +373,31 @@ export const useEditor = create<EditorState>((set, get) => ({
   addElement: (el) => {
     const s = get();
     s.commit();
+    const page = s.doc.pages[s.pageIndex];
+
+    /*
+     * Offset each new element that would land exactly on an existing one.
+     *
+     * Everything added from a panel is centred, so adding three shapes in a
+     * row stacked them perfectly and looked as though only one had appeared.
+     * Cascading by 16px is what a window manager does, and for the same
+     * reason: you have to be able to see that there is more than one.
+     */
+    let placed = el;
+    if (page) {
+      let guard = 0;
+      while (
+        guard++ < 24 &&
+        page.elements.some((o) => Math.abs(o.x - placed.x) < 1 && Math.abs(o.y - placed.y) < 1)
+      ) {
+        placed = { ...placed, x: placed.x + 16, y: placed.y + 16 };
+      }
+    }
+
     const pages = s.doc.pages.map((p, i) =>
-      i === s.pageIndex ? { ...p, elements: [...p.elements, el] } : p,
+      i === s.pageIndex ? { ...p, elements: [...p.elements, placed] } : p,
     );
-    set({ doc: { ...s.doc, pages, updatedAt: Date.now() }, selection: [el.id], rail: s.rail });
+    set({ doc: { ...s.doc, pages, updatedAt: Date.now() }, selection: [placed.id], rail: s.rail });
   },
 
   /**
@@ -640,6 +705,9 @@ export const useEditor = create<EditorState>((set, get) => ({
     });
     get().syncSceneClips();
   },
+
+  markDirty: () => { if (!get().dirty) set({ dirty: true }); },
+  markSaved: (error = null) => set({ dirty: !!error, saveError: error }),
 
   // ——— audio ———
 

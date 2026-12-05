@@ -2,7 +2,7 @@ import { memo } from "react";
 import type {
   AnyElement, FrameElement, ImageElement, LineElement, ShapeElement, TextElement,
 } from "@open-canva/core";
-import { shapePath } from "@open-canva/core";
+import { shapePath, curvedTextPath, curveAnchor } from "@open-canva/core";
 
 /** CSS text-shadow/stroke stack for the observed Effects presets. */
 export function textEffectStyle(el: TextElement): React.CSSProperties {
@@ -18,7 +18,11 @@ export function textEffectStyle(el: TextElement): React.CSSProperties {
     case "lift":
       return { textShadow: `0 ${(e.intensity / 100) * 6}px ${(e.intensity / 100) * 18}px rgba(0,0,0,${0.15 + e.intensity / 400})` };
     case "hollow":
-      return { WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px currentColor`, color: "transparent" } as React.CSSProperties;
+      // The stroke colour must be the element's own, written literally.
+      // `currentColor` resolves against `color` — which this same rule sets to
+      // transparent — so the outline was transparent too and the text
+      // vanished from the canvas while still appearing in exports.
+      return { WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px ${el.color}`, color: "transparent" } as React.CSSProperties;
     case "outline":
       return { WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px ${e.color}` } as React.CSSProperties;
     case "splice": {
@@ -26,7 +30,9 @@ export function textEffectStyle(el: TextElement): React.CSSProperties {
       const x = Math.cos(dirRad(e.direction)) * d;
       const y = Math.sin(dirRad(e.direction)) * d;
       return {
-        WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px currentColor`,
+        // Same `currentColor` trap as hollow: the outline needs the element's
+        // literal colour, since `color` here is transparent.
+        WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px ${el.color}`,
         color: "transparent",
         textShadow: `${x.toFixed(2)}px ${y.toFixed(2)}px 0 ${e.color}`,
       } as React.CSSProperties;
@@ -65,9 +71,90 @@ function withAlpha(hex: string, a: number) {
 const caseTransform = (c: TextElement["textCase"]) =>
   c === "upper" ? "uppercase" : c === "lower" ? "lowercase" : c === "title" ? "capitalize" : "none";
 
+/**
+ * Curved text has to be SVG — CSS cannot run a baseline round an arc — so the
+ * effect stack is re-expressed as paint attributes instead of text-shadow.
+ * Only the stroke-based effects survive the translation; the shadow-based ones
+ * (lift, echo, glitch, neon) have no attribute equivalent and are dropped
+ * rather than being silently approximated into something that would not match
+ * the exported file.
+ */
+function curvedPaint(el: TextElement): { fill: string; stroke?: string; strokeWidth?: number; paintOrder?: string } {
+  const e = el.effect;
+  const w = (t: number) => (t / 100) * (el.fontSize / 12);
+  switch (e.type) {
+    case "hollow":
+      return { fill: "none", stroke: el.color, strokeWidth: w(e.thickness) };
+    case "outline":
+      return { fill: el.color, stroke: e.color, strokeWidth: w(e.thickness), paintOrder: "stroke" };
+    case "splice":
+      return { fill: "none", stroke: el.color, strokeWidth: w(e.thickness) };
+    default:
+      return { fill: el.color };
+  }
+}
+
+function CurvedTextView({ el }: { el: TextElement }) {
+  const lines = el.text.split("\n");
+  const lh = el.fontSize * el.lineHeight;
+  // Stack the lines around the vertical centre of the box, the same way the
+  // flat renderer's flex centring does.
+  const top = -((lines.length - 1) * lh) / 2;
+  const { startOffset, anchor } = curveAnchor(el.align);
+  const paint = curvedPaint(el);
+  const text =
+    el.textCase === "upper" ? (s: string) => s.toUpperCase() :
+    el.textCase === "lower" ? (s: string) => s.toLowerCase() :
+    el.textCase === "title" ? (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase()) :
+    (s: string) => s;
+
+  return (
+    <svg
+      width="100%"
+      height="100%"
+      viewBox={`0 0 ${el.w} ${el.h}`}
+      // The arc bows outside the element's box by design; clipping it would
+      // cut the apex off every curve.
+      style={{ overflow: "visible", display: "block" }}
+    >
+      <defs>
+        {lines.map((_, i) => {
+          const p = curvedTextPath(el.w, el.h, el.curve, el.fontSize, top + i * lh);
+          return p ? <path key={i} id={`${el.id}-curve-${i}`} d={p.d} fill="none" /> : null;
+        })}
+      </defs>
+      {lines.map((line, i) => (
+        <text
+          key={i}
+          fontFamily={`"${el.fontFamily}", Inter, sans-serif`}
+          fontSize={el.fontSize}
+          fontWeight={el.fontWeight}
+          fontStyle={el.italic ? "italic" : "normal"}
+          letterSpacing={el.letterSpacing * el.fontSize}
+          textDecoration={
+            [el.underline && "underline", el.strikethrough && "line-through"].filter(Boolean).join(" ") || undefined
+          }
+          fill={paint.fill}
+          stroke={paint.stroke}
+          strokeWidth={paint.strokeWidth}
+          paintOrder={paint.paintOrder}
+          textAnchor={anchor}
+        >
+          <textPath href={`#${el.id}-curve-${i}`} startOffset={startOffset}>
+            {text(line) || " "}
+          </textPath>
+        </text>
+      ))}
+    </svg>
+  );
+}
+
 function TextView({ el }: { el: TextElement }) {
   const bg = el.effect.type === "background" ? el.effect : null;
-  const body = (
+  const curved = el.curve !== 0 && curvedTextPath(el.w, el.h, el.curve, el.fontSize) !== null;
+  const body = curved ? (
+    <CurvedTextView el={el} />
+  ) : (
     <div
       style={{
         width: "100%",
@@ -248,9 +335,40 @@ function FrameView({ el, child }: { el: FrameElement; child?: ImageElement }) {
   );
 }
 
-/** Convert a 0..100 path to the 0..1 space clipPathUnits=objectBoundingBox needs. */
+/**
+ * Convert a 0..100 path to the 0..1 space clipPathUnits=objectBoundingBox
+ * needs.
+ *
+ * An elliptical arc is `A rx ry rotation large-arc sweep x y`, and the two
+ * flags are booleans, not lengths. Scaling every number in the path turned
+ * `A50,50 0 1,1 …` into `A0.5,0.5 0 0.01,0.01 …`, which the SVG parser
+ * rejects outright — a circle frame then clipped to a zero-length path and
+ * rendered nothing. So the arc parameters are walked positionally and only
+ * the radii and the endpoint are divided.
+ */
 function normalisePath(d: string) {
-  return d.replace(/-?\d*\.?\d+/g, (n) => (parseFloat(n) / 100).toFixed(4));
+  const NUM = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi;
+  const scale = (n: string) => (parseFloat(n) / 100).toFixed(4);
+
+  // Split into commands so arc arguments can be handled by position.
+  return d.replace(/([AaMmLlHhVvCcSsQqTtZz])([^AaMmLlHhVvCcSsQqTtZz]*)/g, (_m, cmd: string, args: string) => {
+    const nums = args.match(NUM) ?? [];
+    if (!nums.length) return cmd;
+
+    if (cmd === "A" || cmd === "a") {
+      // Seven arguments per arc, possibly repeated: rx ry rot large sweep x y
+      const out: string[] = [];
+      for (let i = 0; i < nums.length; i += 7) {
+        const [rx, ry, rot, large, sweep, x, y] = nums.slice(i, i + 7);
+        if (y === undefined) { out.push(...nums.slice(i)); break; }
+        // rotation is an angle and the two flags are booleans: all unscaled.
+        out.push(scale(rx), scale(ry), rot, large, sweep, scale(x), scale(y));
+      }
+      return `${cmd}${out.join(" ")}`;
+    }
+
+    return `${cmd}${nums.map(scale).join(" ")}`;
+  });
 }
 
 export const ElementView = memo(function ElementView({
