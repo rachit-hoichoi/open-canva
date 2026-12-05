@@ -28,6 +28,9 @@ export default function App() {
       if (cancelled) return;
       if (doc) {
         setDoc(doc);
+        // Repairs a document saved as a video but without tracks — the state
+        // an earlier resize could leave behind.
+        useEditor.getState().ensureTimeline();
         useEditor.getState().requestFit();
         return;
       }

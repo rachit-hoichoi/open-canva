@@ -6,7 +6,7 @@ import {
 import { useEditor } from "@/store/editor";
 import { useSelectedElements } from "@/store/hooks";
 import type { ImageElement, TextElement } from "@open-canva/core";
-import { NEUTRAL_GRADE } from "@open-canva/core";
+import { NEUTRAL_GRADE, clipDuration, formatTime } from "@open-canva/core";
 import { ColorField } from "@/ui/ColorField";
 
 /** Right-hand overlay opened from the contextual toolbar. */
@@ -14,6 +14,7 @@ export function SidePanels() {
   const panel = useEditor((s) => s.sidePanel);
   const setPanel = useEditor((s) => s.setSidePanel);
   const video = useEditor((s) => s.doc.video);
+  const clipKind = useEditor((s) => s.selectedClip()?.kind);
   if (!panel) return null;
 
   const title =
@@ -21,7 +22,7 @@ export function SidePanels() {
     panel === "effects" ? "Effects" :
     panel === "animate" ? "Animate" :
     panel === "filters" ? "Adjust" :
-    panel === "adjust" ? "Adjust clip" : "Transparency";
+    panel === "adjust" ? (clipKind === "audio" ? "Audio" : "Adjust clip") : "Transparency";
 
   return (
     /* Floats over the stage, but must never run under the timeline or the page
@@ -324,6 +325,10 @@ function ClipAdjustPanel() {
   const updateClip = useEditor((s) => s.updateClip);
   if (!clip) return <Empty>Select a clip on the timeline to adjust it.</Empty>;
 
+  // An audio clip has no picture to grade, so it gets its own controls rather
+  // than a panel of sliders that would do nothing.
+  if (clip.kind === "audio") return <AudioClipPanel />;
+
   const g = clip.grade;
   const set = (patch: Partial<typeof g>) => setGrade(clip.id, patch, true);
 
@@ -379,6 +384,83 @@ function ClipAdjustPanel() {
   );
 }
 
+/**
+ * Audio clip controls.
+ *
+ * Volume, fades, speed and looping — the sound counterpart of the colour
+ * panel. The fade maxima are deliberately generous (10s): a music bed under a
+ * long edit wants a slow fade, and capping at 5s like the video fades do would
+ * make the common case impossible.
+ */
+function AudioClipPanel() {
+  const clip = useEditor((s) => s.selectedClip());
+  const updateClip = useEditor((s) => s.updateClip);
+  const match = useEditor((s) => s.matchAudioToProject);
+  const asset = useEditor((s) => (clip?.assetId ? s.audioAssets.find((a) => a.id === clip.assetId) : undefined));
+  if (!clip) return <Empty>Select a clip on the timeline to adjust it.</Empty>;
+
+  const visible = clipDuration(clip);
+  // A fade cannot be longer than the clip it is on, or the envelope would
+  // never reach full gain and the number would silently lie.
+  const maxFade = Math.min(10, Math.max(0.1, visible / 2));
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-[var(--border)] px-3 py-2.5">
+        <p className="truncate text-[13px] font-medium text-fg">{clip.name}</p>
+        <p className="mt-0.5 text-[11px] text-fg-subtle tabular-nums">
+          {formatTime(visible)} on the timeline
+          {asset && ` · ${formatTime(asset.duration)} source`}
+        </p>
+      </div>
+
+      <Group title="Level">
+        <Slider
+          label="Volume" min={0} max={100} value={clip.volume}
+          onChange={(v) => updateClip(clip.id, { volume: v }, true)}
+        />
+        <button
+          onClick={() => updateClip(clip.id, { muted: !clip.muted })}
+          aria-pressed={clip.muted}
+          className="h-9 w-full rounded-lg border border-[var(--border)] text-[13px] font-medium text-fg hover:bg-[var(--hover-layer)]"
+        >
+          {clip.muted ? "Unmute clip" : "Mute clip"}
+        </button>
+      </Group>
+
+      <Group title="Fades">
+        <Slider
+          label="Fade in" min={0} max={maxFade} step={0.1} value={clip.fadeIn}
+          format={(v) => `${v.toFixed(1)}s`}
+          onChange={(v) => updateClip(clip.id, { fadeIn: v }, true)}
+        />
+        <Slider
+          label="Fade out" min={0} max={maxFade} step={0.1} value={clip.fadeOut}
+          format={(v) => `${v.toFixed(1)}s`}
+          onChange={(v) => updateClip(clip.id, { fadeOut: v }, true)}
+        />
+      </Group>
+
+      <Group title="Timing">
+        <Slider
+          label="Speed" min={25} max={400} value={Math.round(clip.speed * 100)}
+          format={(v) => `${(v / 100).toFixed(2)}×`}
+          onChange={(v) => updateClip(clip.id, { speed: Math.max(0.25, v / 100) }, true)}
+        />
+        <p className="text-[11px] text-fg-subtle">
+          Speed changes pitch, as it does when you speed up a tape.
+        </p>
+        <button
+          onClick={() => match(clip.id)}
+          className="h-9 w-full rounded-lg border border-[var(--border)] text-[13px] font-medium text-fg hover:bg-[var(--hover-layer)]"
+        >
+          Match to project length
+        </button>
+      </Group>
+    </div>
+  );
+}
+
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-2.5">
@@ -389,15 +471,21 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 }
 
 function Slider({
-  label, value, onChange, min = 0, max = 100,
-}: { label: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) {
+  label, value, onChange, min = 0, max = 100, step, format,
+}: {
+  label: string; value: number; onChange: (v: number) => void;
+  min?: number; max?: number; step?: number;
+  /** how the readout is written; defaults to a rounded integer */
+  format?: (v: number) => string;
+}) {
   return (
     <label className="block">
       <span className="mb-1 flex items-center justify-between text-[12px] text-fg-muted">
-        {label} <span className="tabular-nums text-fg">{Math.round(value)}</span>
+        {label}
+        <span className="tabular-nums text-fg">{format ? format(value) : Math.round(value)}</span>
       </span>
       <input
-        type="range" min={min} max={max} value={value}
+        type="range" min={min} max={max} step={step} value={value}
         aria-label={label}
         onChange={(e) => onChange(Number(e.target.value))}
         onPointerUp={() => useEditor.getState().commit()}

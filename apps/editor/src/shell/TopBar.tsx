@@ -67,6 +67,9 @@ export function TopBar() {
         const s = useEditor.getState();
         s.commit();
         s.set({ doc: { ...s.doc, width: p.w, height: p.h, preset: p.label, video: !!p.video } });
+        // A static doc resized to a video preset has no tracks yet, so the
+        // timeline would render empty with nowhere to drop audio.
+        if (p.video) useEditor.getState().ensureTimeline();
         s.requestFit();
       },
     })),

@@ -20,3 +20,5 @@ export {
   formatTime, rulerSteps,
   uid as clipUid,
 } from "./lib/timeline.ts";
+
+export * from "./lib/audio.ts";

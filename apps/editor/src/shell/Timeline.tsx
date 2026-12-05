@@ -7,8 +7,9 @@ import { useEditor } from "@/store/editor";
 import type { Clip } from "@open-canva/core";
 import { clipDuration, clipEnd } from "@open-canva/core";
 import {
-  formatTime, gradeToFilter, moveClip, projectDuration, rulerSteps,
+  clipPeaks, formatTime, gradeToFilter, moveClip, projectDuration, rulerSteps,
 } from "@open-canva/core";
+import { audioEngine } from "@/lib/audioEngine";
 
 /**
  * Video timeline.
@@ -69,14 +70,23 @@ export function Timeline() {
   }, [doc.id, fitScale]);
 
   // ── playback clock ───────────────────────────────────────────
+  //
+  // When there is audio, the AUDIO clock drives the playhead: sound cannot be
+  // nudged back into step, so the picture has to follow it. With no audio
+  // there is nothing to follow, and a rAF accumulator is used instead.
   const raf = useRef(0);
   useEffect(() => {
     if (!playing) return;
+
     let last = performance.now();
     const step = (now: number) => {
-      const dt = (now - last) / 1000;
+      const fromAudio = audioEngine.position();
+      const next =
+        fromAudio !== null
+          ? fromAudio
+          : useEditor.getState().playhead + (now - last) / 1000;
       last = now;
-      const next = useEditor.getState().playhead + dt;
+
       if (next >= total) {
         useEditor.getState().setPlayhead(total);
         useEditor.getState().setPlaying(false);
@@ -88,6 +98,35 @@ export function Timeline() {
     raf.current = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf.current);
   }, [playing, total]);
+
+  // ── audio transport ──────────────────────────────────────────
+  //
+  // Keyed on `playing` alone: a seek while paused must not start sound, and a
+  // re-render from any other state change must not restart it.
+  useEffect(() => {
+    if (!playing) {
+      audioEngine.stop();
+      return;
+    }
+    const s = useEditor.getState();
+    void audioEngine.play(
+      s.doc.clips ?? [],
+      s.doc.tracks ?? [],
+      s.playhead,
+      (c) => c.assetId,
+    );
+    return () => audioEngine.stop();
+  }, [playing]);
+
+  // Rebuild decoded buffers for assets restored from a saved document: the
+  // doc keeps the data: URL, but the AudioBuffer cannot be serialised.
+  const assets = useEditor((s) => s.audioAssets);
+  useEffect(() => {
+    for (const a of assets) if (!audioEngine.has(a.id)) void audioEngine.rehydrate(a);
+  }, [assets]);
+
+  const masterVolume = useEditor((s) => s.masterVolume);
+  useEffect(() => { audioEngine.setMasterGain(masterVolume); }, [masterVolume]);
 
   // Follow the playhead into whichever scene it sits inside, so the stage
   // shows the right page. Scene clips live on track 0.
@@ -312,6 +351,8 @@ function Transport({
       </TBtn>
 
       <div className="ml-auto flex items-center gap-1">
+        <MasterVolume />
+        <div className="mx-1 h-5 w-px bg-[var(--border)]" />
         <TBtn onClick={() => setScale(scale / 1.4)} title="Zoom out"><ZoomOut /></TBtn>
         <button
           onClick={onFit}
@@ -322,6 +363,42 @@ function Transport({
         </button>
         <TBtn onClick={() => setScale(scale * 1.4)} title="Zoom in"><ZoomIn /></TBtn>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Master output level.
+ *
+ * Mute is a separate toggle from the slider rather than "drag to zero", so
+ * unmuting restores the level you had — losing it is the thing that makes a
+ * combined control annoying.
+ */
+function MasterVolume() {
+  const v = useEditor((s) => s.masterVolume);
+  const setV = useEditor((s) => s.setMasterVolume);
+  const last = useRef(1);
+
+  const muted = v === 0;
+  const toggle = () => {
+    if (muted) setV(last.current || 1);
+    else { last.current = v; setV(0); }
+  };
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <TBtn onClick={toggle} title={muted ? "Unmute output" : "Mute output"} active={muted}>
+        {muted ? <VolumeX /> : <Volume2 />}
+      </TBtn>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        value={Math.round(v * 100)}
+        aria-label="Master volume"
+        onChange={(e) => setV(Number(e.target.value) / 100)}
+        className="h-1 w-16 cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
+      />
     </div>
   );
 }
@@ -529,9 +606,11 @@ function ClipView({
         title={`${clip.name} · ${clipDuration(clip).toFixed(1)}s`}
       >
         {/* colour grade preview on media clips */}
-        {clip.kind !== "scene" && (
+        {clip.kind !== "scene" && clip.kind !== "audio" && (
           <div className="absolute inset-0" style={{ filter: gradeToFilter(clip.grade) }} />
         )}
+
+        {clip.kind === "audio" && <Waveform clip={clip} width={w} height={height - 8} />}
 
         <span className="pointer-events-none absolute inset-x-1 top-0.5 truncate text-[10px] font-medium text-fg">
           {clip.name}
@@ -569,6 +648,72 @@ function ClipView({
       )}
     </>
   );
+}
+
+/**
+ * Waveform inside an audio clip, with its fade ramps drawn over it.
+ *
+ * Canvas rather than elements: a 10-minute clip at high zoom is thousands of
+ * bars, and that many DOM nodes makes every timeline scroll janky. The peak
+ * data is resampled to exactly the pixel width, so zooming never redraws more
+ * bars than there are pixels to show them in.
+ */
+function Waveform({ clip, width, height }: { clip: Clip; width: number; height: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const asset = useEditor((s) => (clip.assetId ? s.audioAssets.find((a) => a.id === clip.assetId) : undefined));
+
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv || !asset || width < 2 || height < 2) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = Math.max(1, Math.floor(width * dpr));
+    cv.height = Math.max(1, Math.floor(height * dpr));
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    const bins = Math.max(1, Math.floor(width));
+    const peaks = clipPeaks(asset, clip, bins);
+    const mid = height / 2;
+    const usable = height - 10;
+
+    ctx.fillStyle = getComputedStyle(cv).getPropertyValue("--brand").trim() || "#6d4aff";
+    ctx.globalAlpha = clip.muted ? 0.25 : 0.65;
+    for (let i = 0; i < peaks.length; i++) {
+      const h = Math.max(1, peaks[i] * usable);
+      ctx.fillRect(i, mid - h / 2, 1, h);
+    }
+
+    // Fade ramps, drawn as the wedge of signal they remove.
+    const visible = clipDuration(clip);
+    if (visible > 0 && (clip.fadeIn > 0 || clip.fadeOut > 0)) {
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = "rgba(0,0,0,1)";
+      if (clip.fadeIn > 0) {
+        const w = (clip.fadeIn / visible) * width;
+        ctx.beginPath();
+        ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(0, height); ctx.closePath();
+        ctx.fill();
+      }
+      if (clip.fadeOut > 0) {
+        const w = (clip.fadeOut / visible) * width;
+        ctx.beginPath();
+        ctx.moveTo(width, 0); ctx.lineTo(width, height); ctx.lineTo(width - w, 0); ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }, [asset, clip, width, height]);
+
+  if (!asset) {
+    return (
+      <span className="pointer-events-none absolute inset-0 grid place-items-center text-[10px] text-fg-subtle">
+        audio unavailable
+      </span>
+    );
+  }
+  return <canvas ref={ref} className="pointer-events-none absolute inset-0" style={{ width, height }} />;
 }
 
 /** Pure helper so a trim drag is absolute against the gesture's start clip. */

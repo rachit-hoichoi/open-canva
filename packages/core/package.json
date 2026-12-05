@@ -8,11 +8,12 @@
   "exports": {
     ".": "./src/index.ts",
     "./geometry": "./src/lib/geometry.ts",
-    "./timeline": "./src/lib/timeline.ts"
+    "./timeline": "./src/lib/timeline.ts",
+    "./audio": "./src/lib/audio.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types src/lib/geometry.test.mjs && node --experimental-strip-types src/lib/timeline.test.mjs"
+    "test": "node --experimental-strip-types src/lib/geometry.test.mjs && node --experimental-strip-types src/lib/timeline.test.mjs && node --experimental-strip-types src/lib/audio.test.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

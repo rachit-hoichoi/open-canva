@@ -5,6 +5,7 @@ import { ElementsPanel } from "@/panels/ElementsPanel";
 import { TextPanel } from "@/panels/TextPanel";
 import { BrandPanel } from "@/panels/BrandPanel";
 import { UploadsPanel } from "@/panels/UploadsPanel";
+import { AudioPanel } from "@/panels/AudioPanel";
 import { ToolsPanel } from "@/panels/ToolsPanel";
 import { ProjectsPanel } from "@/panels/ProjectsPanel";
 
@@ -42,6 +43,7 @@ export function PanelHost() {
         {rail === "text" && <TextPanel />}
         {rail === "brand" && <BrandPanel />}
         {rail === "uploads" && <UploadsPanel />}
+        {rail === "audio" && <AudioPanel />}
         {rail === "tools" && <ToolsPanel />}
         {rail === "projects" && <ProjectsPanel />}
         {rail === "apps" && <Stub title="Apps" body="Third-party apps are out of scope for this build." />}

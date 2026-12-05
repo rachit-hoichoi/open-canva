@@ -1,6 +1,6 @@
 import {
   LayoutTemplate, Shapes, Type, Palette, CloudUpload, PencilRuler,
-  FolderOpen, Grid2x2Plus, Sparkles,
+  FolderOpen, Grid2x2Plus, Sparkles, Music,
 } from "lucide-react";
 import { useEditor, type RailTab } from "@/store/editor";
 
@@ -14,6 +14,7 @@ const TABS: { id: RailTab; label: string; icon: React.ReactNode; sepBefore?: boo
   { id: "text", label: "Text", icon: <Type /> },
   { id: "brand", label: "Brand", icon: <Palette /> },
   { id: "uploads", label: "Uploads", icon: <CloudUpload /> },
+  { id: "audio", label: "Audio", icon: <Music /> },
   { id: "tools", label: "Tools", icon: <PencilRuler /> },
   { id: "projects", label: "Projects", icon: <FolderOpen /> },
   { id: "apps", label: "Apps", icon: <Grid2x2Plus /> },

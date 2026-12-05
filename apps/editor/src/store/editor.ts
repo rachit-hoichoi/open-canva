@@ -1,12 +1,13 @@
 import { create } from "zustand";
-import type { AnyElement, BrandKit, Clip, ColorGrade, DesignDoc, Page, Tool } from "@open-canva/core";
+import type { AnyElement, AudioAsset, BrandKit, Clip, ColorGrade, DesignDoc, Page, Tool } from "@open-canva/core";
 import { cloneElement, makeDoc, makePage, sceneClip, uid } from "@open-canva/core";
 import { clipDuration } from "@open-canva/core";
 import { rippleDelete, splitClip, trimClip } from "@open-canva/core";
+import { audioDuration, clipUid, loopToFill, makeClip, makeTrack, projectDuration } from "@open-canva/core";
 
 /** Panels that the left rail can open, in observed order. */
 export type RailTab =
-  | "templates" | "elements" | "text" | "brand" | "uploads"
+  | "templates" | "elements" | "text" | "brand" | "uploads" | "audio"
   | "tools" | "projects" | "apps" | "magic";
 
 /** Right-side overlay panels opened from the contextual toolbar. */
@@ -40,6 +41,17 @@ interface EditorState {
 
   uploads: Upload[];
   brand: BrandKit;
+
+  /**
+   * Decoded audio the document references.
+   *
+   * Kept beside the doc rather than inside it: the peaks are a derived
+   * display cache, and a 10-minute track's worth would bloat every autosave.
+   * The doc stores the data: URL; the peaks are rebuilt on load.
+   */
+  audioAssets: AudioAsset[];
+  /** master output gain, 0..1 — the timeline's own mute */
+  masterVolume: number;
 
   // timeline (video docs)
   /** playhead position in seconds */
@@ -128,6 +140,19 @@ interface EditorState {
   setGrade: (id: string, patch: Partial<ColorGrade>, transient?: boolean) => void;
   /** keep track-0 scene clips in step with the page list */
   syncSceneClips: () => void;
+  /** give a video document its tracks, if a resize left it without any */
+  ensureTimeline: () => void;
+
+  // ——— audio ———
+  addAudioAsset: (a: AudioAsset) => void;
+  removeAudioAsset: (id: string) => void;
+  /** place an asset on the audio track at `at` seconds (default: the playhead) */
+  addAudioClip: (asset: AudioAsset, at?: number) => Clip;
+  /** repeat or truncate a clip so it covers the whole project */
+  matchAudioToProject: (clipId: string) => void;
+  setMasterVolume: (v: number) => void;
+  /** the asset a clip's audio comes from, if any */
+  assetForClip: (clip: Clip) => AudioAsset | undefined;
 }
 
 const HISTORY_LIMIT = 80;
@@ -171,6 +196,9 @@ export const useEditor = create<EditorState>((set, get) => ({
     fonts: { heading: "Playfair Display", subheading: "Inter", body: "Inter" },
     logos: [],
   },
+
+  audioAssets: [],
+  masterVolume: 1,
 
   playhead: 0,
   playing: false,
@@ -586,6 +614,112 @@ export const useEditor = create<EditorState>((set, get) => ({
     const others = existing.filter((c) => c.kind !== "scene");
     set({ doc: { ...s.doc, clips: [...scenes, ...others] } });
   },
+
+  /**
+   * Give a document a timeline if it does not have one.
+   *
+   * Resizing a static design to a video preset sets `video: true`, but the
+   * tracks only came from `makeDoc` — so a converted document had no lanes to
+   * put anything on, and the timeline rendered empty. Idempotent, so it is
+   * safe to call on every resize.
+   */
+  ensureTimeline: () => {
+    const s = get();
+    if (!s.doc.video || (s.doc.tracks?.length ?? 0) > 0) return;
+    set({
+      doc: {
+        ...s.doc,
+        fps: s.doc.fps ?? 30,
+        tracks: [
+          makeTrack("video", "Scenes", 0),
+          makeTrack("overlay", "Media", 1),
+          makeTrack("audio", "Audio", 2),
+        ],
+        clips: s.doc.clips ?? [],
+      },
+    });
+    get().syncSceneClips();
+  },
+
+  // ——— audio ———
+
+  addAudioAsset: (a) => set((s) => ({ audioAssets: [a, ...s.audioAssets] })),
+
+  removeAudioAsset: (id) => {
+    const s = get();
+    const gone = (s.doc.clips ?? []).filter((c) => c.assetId === id);
+    if (gone.length) s.commit();
+    set({
+      audioAssets: s.audioAssets.filter((a) => a.id !== id),
+      // Clips pointing at a removed asset would be silent rectangles, so they
+      // go with it rather than lingering as something that cannot play.
+      doc: { ...s.doc, clips: (s.doc.clips ?? []).filter((c) => c.assetId !== id) },
+    });
+  },
+
+  /**
+   * Drop an asset onto the audio track.
+   *
+   * Lands at the playhead by default, which is what every editor does and what
+   * was observed: you position, then you add. The track index is found by kind
+   * rather than hard-coded to 2, so a document with a different track layout
+   * still works.
+   */
+  addAudioClip: (asset, at) => {
+    const s = get();
+    const trackIndex = Math.max(0, (s.doc.tracks ?? []).findIndex((t) => t.kind === "audio"));
+    const start = Math.max(0, at ?? s.playhead);
+
+    const clip = makeClip({
+      kind: "audio",
+      name: asset.name,
+      track: trackIndex,
+      start,
+      inPoint: 0,
+      outPoint: asset.duration,
+      sourceDuration: asset.duration,
+      src: asset.src,
+      assetId: asset.id,
+    });
+
+    s.commit();
+    set({
+      doc: { ...s.doc, clips: [...(s.doc.clips ?? []), clip], updatedAt: Date.now() },
+      selectedClipId: clip.id,
+    });
+    return clip;
+  },
+
+  /**
+   * Make one audio clip cover the whole project, repeating or truncating it.
+   *
+   * The target is the length of the VISUAL timeline, not of everything —
+   * measuring against the project's own audio would mean a track already long
+   * enough defines its own target and nothing happens.
+   */
+  matchAudioToProject: (clipId) => {
+    const s = get();
+    const all = s.doc.clips ?? [];
+    const clip = all.find((c) => c.id === clipId);
+    if (!clip || clip.kind !== "audio") return;
+
+    const visual = all.filter((c) => c.kind !== "audio");
+    const target = (visual.length ? projectDuration(visual) : audioDuration(all)) - clip.start;
+    if (target <= 0.05) return;
+
+    s.commit();
+    const replacement = loopToFill(clip, target, () => clipUid());
+    const rest = all.filter((c) => c.id !== clipId);
+    set({
+      doc: { ...s.doc, clips: [...rest, ...replacement], updatedAt: Date.now() },
+      selectedClipId: replacement[0].id,
+    });
+  },
+
+  setMasterVolume: (v) => set({ masterVolume: Math.max(0, Math.min(1, v)) }),
+
+  assetForClip: (clip) =>
+    clip.assetId ? get().audioAssets.find((a) => a.id === clip.assetId) : undefined,
 }));
 
 /** Write a scene clip's visible length back onto its page. */

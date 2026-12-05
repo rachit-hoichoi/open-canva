@@ -192,6 +192,8 @@ export interface Clip {
   grade: ColorGrade;
   /** media clips */
   src?: string;
+  /** audio clips point at a decoded AudioAsset held outside the document */
+  assetId?: string;
   /** scene clips point at a page */
   pageId?: string;
   /** seconds of cross-fade at each end */

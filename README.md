@@ -84,6 +84,34 @@ Per-clip brightness, contrast, saturation, vibrance, temperature, tint, blur,
 vignette and fade — previewed live on the stage — plus clip speed, volume and
 fades.
 
+### Audio
+A full audio track, decoded and mixed in the browser with Web Audio:
+
+- **Import** MP3, WAV, M4A or OGG. Files are decoded once; a peak summary is
+  kept alongside the data URL so the waveform survives a reload.
+- **Waveforms** drawn to canvas and resampled to the exact pixel width, so a
+  10-minute track at high zoom never renders more bars than there are pixels.
+  Each output bin takes the *maximum* of the source bins it covers — averaging
+  turns a drum track into a smooth sausage and hides the hits.
+- **Per-clip** volume, mute, fade in/out and speed. Fades are drawn on the
+  waveform as the wedge of signal they remove.
+- **Match to project length** repeats or truncates a clip to cover the whole
+  edit, with a short crossfade at every seam so the loop is not audible.
+- **Master volume** with a separate mute, so unmuting restores your level.
+
+**The playhead follows the audio clock.** Sound cannot be nudged back into
+step, so the picture follows it: every frame snaps the playhead to
+`AudioContext.currentTime` rather than accumulating its own. Fades are
+scheduled ahead with `linearRampToValueAtTime` and run on the audio thread, so
+they do not stutter when the main thread is busy — which, in an editor, is
+constantly.
+
+The scheduling maths — what plays, from which source offset, at what gain —
+lives in `packages/core` and is tested headlessly. Overlapping fades multiply
+rather than taking a minimum, so a clip shorter than its own fades still peaks
+in the middle instead of jumping to full volume; and seeking into a sped-up
+clip advances the source offset by the elapsed time *scaled by speed*.
+
 ### Export
 PNG, JPG, SVG and PDF, all through one SVG → canvas path.
 
@@ -109,6 +137,7 @@ Selection survives undo, as it does in Canva.
 | File | `⌘S`, `⌘⏎` |
 | Tools | `T` text · `R` rectangle · `V` select |
 | Video | `Space` play/pause · `S` split · `J` `K` `L` transport · arrows step a frame |
+| Audio | Add a track from the **Audio** rail tab; it lands at the playhead |
 
 Also in the editor under **Help**.
 
@@ -125,10 +154,11 @@ screen:
 
 - third-party apps
 - AI generation (needs a model provider)
-- audio tracks
 - real-time collaboration
 - comment threads
 - cloud sync
+- audio in exported files — PNG/JPG/SVG/PDF are still images, and rendering a
+  video file would need an encoder this build does not ship
 
 ## How the UX was mapped
 
@@ -196,8 +226,9 @@ taste — each package may import only the ones above it:
 packages/core      the editor's rules. No React, no DOM.
                    model/    types + factories; array order IS z-order
                    lib/      geometry (rotation-aware transforms, snapping),
-                             timeline (trim/split/ripple/snap), shapes,
-                             templates
+                             timeline (trim/split/ripple/snap),
+                             audio (gain, scheduling, peaks, looping),
+                             shapes, templates
 packages/render    design → SVG / PNG / JPG / PDF. Browser APIs, no framework.
 packages/api       DesignStore: the persistence boundary, with localStorage
                    and HTTP implementations.
@@ -243,6 +274,7 @@ directly, which keeps the dependency count down and the feedback immediate.
 | --- | --- |
 | [`geometry.test.mjs`](packages/core/src/lib/geometry.test.mjs) | Property tests over the transform maths: resizing from every handle at rotations 0…330° must hold the opposite corner within 0.5 px, and rotated hit testing must agree with the rendered box. |
 | [`timeline.test.mjs`](packages/core/src/lib/timeline.test.mjs) | Split halves tile the original exactly at any speed; trims clamp to the source bounds and are reversible; snapping engages only inside the threshold and never against the clip itself; ripple delete closes the gap on its own track only. |
+| [`audio.test.mjs`](packages/core/src/lib/audio.test.mjs) | Fade curves hit their endpoints exactly and stay continuous where fade-in and fade-out overlap; a seek into a sped-up clip lands on the right source offset; peaks resample by maximum so a transient survives zooming out; looping tiles the target with no gaps and a faded seam. |
 | [`store.test.mjs`](packages/api/src/store.test.mjs) | Round-trip, newest-first ordering, a corrupt index not hiding the documents, and quota exhaustion surfacing as a typed error rather than a silent loss. |
 
 CI runs typecheck, tests, build and `npm audit --omit=dev --audit-level=high` on
