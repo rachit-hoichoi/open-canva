@@ -1,0 +1,10 @@
+{
+  "name": "@open-canva/tokens",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Design tokens: the CSS custom properties every surface is built from.",
+  "exports": { "./theme.css": "./src/theme.css" },
+  "scripts": { "typecheck": "echo \"no types\"" }
+}

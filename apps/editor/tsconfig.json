@@ -1,0 +1,14 @@
+{
+  "extends": "../../tooling/tsconfig/react.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@open-canva/core": ["../../packages/core/src/index.ts"],
+      "@open-canva/render": ["../../packages/render/src/index.ts"],
+      "@open-canva/ui": ["../../packages/ui/src/index.ts"],
+      "@open-canva/api": ["../../packages/api/src/index.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}

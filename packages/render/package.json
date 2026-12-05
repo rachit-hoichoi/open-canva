@@ -1,0 +1,15 @@
+{
+  "name": "@open-canva/render",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Renders a design to SVG, raster or PDF. Browser APIs, no framework.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "@open-canva/core": "*",
+    "jspdf": "^4.2.1"
+  },
+  "devDependencies": { "typescript": "^5.9.3" }
+}

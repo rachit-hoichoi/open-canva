@@ -1,0 +1,20 @@
+{
+  "name": "@open-canva/core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Document model, geometry and timeline operations. No framework, no DOM.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./geometry": "./src/lib/geometry.ts",
+    "./timeline": "./src/lib/timeline.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types src/lib/geometry.test.mjs && node --experimental-strip-types src/lib/timeline.test.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

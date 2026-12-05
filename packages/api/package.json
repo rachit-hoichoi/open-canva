@@ -1,0 +1,15 @@
+{
+  "name": "@open-canva/api",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Persistence boundary: the DesignStore interface and its implementations.",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types src/store.test.mjs"
+  },
+  "dependencies": { "@open-canva/core": "*" },
+  "devDependencies": { "typescript": "^5.9.3" }
+}

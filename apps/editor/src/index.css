@@ -1,0 +1,125 @@
+@import "tailwindcss";
+@import "@open-canva/tokens/theme.css";
+
+/* ------------------------------------------------------------------
+   Open Canva editor layer.
+   Base tokens come from theme.css (UI Stacks / component-kit, MIT).
+   Everything below is editor-specific: brand accent, chrome surfaces,
+   canvas shell and the interaction affordances (handles, guides).
+   ------------------------------------------------------------------ */
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-text: var(--brand-text);
+  --color-chrome: var(--chrome);
+  --color-chrome-fg: var(--chrome-fg);
+  --color-rail: var(--rail);
+  --color-panel: var(--panel);
+  --color-stage: var(--stage);
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  /* Brand: a violet that is distinct from Canva's cyan/teal identity. */
+  --brand: #6d4aff;
+  --brand-hover: #5c37f5;
+  --brand-soft: #efeaff;
+  --brand-text: #4a2fd0;
+  --brand-grad: linear-gradient(135deg, #7d5cff 0%, #5b34f0 100%);
+
+  /* Editor chrome: dark top bar + dark left rail, light panels + stage. */
+  --chrome: #16161c;
+  --chrome-fg: #f2f2f5;
+  --chrome-hover: rgb(255 255 255 / 0.1);
+  --rail: #1e1e26;
+  --rail-active: #2c2c38;
+  --panel: #ffffff;
+  --stage: #ebebef;
+
+  --handle: #6d4aff;
+  --handle-fill: #ffffff;
+  --guide: #ff3d8b;
+  /* Chrome dimensions, measured on live Canva at 1600x1000 (evidence E-08).
+     Rail tiles are 72x72 with no gap, so the rail is 72 wide + 4 for the
+     scrollbar gutter. */
+  --topbar-h: 57px;
+  --rail-w: 76px;
+  --panel-w: 348px;
+  --footer-h: 36px;
+  --toolbar-h: 40px;      /* contextual toolbar band */
+  --control-h: 32px;      /* buttons inside toolbars and the footer */
+  --control-pitch: 36px;  /* 32px control + 4px gap */
+}
+
+.dark {
+  --brand: #9179ff;
+  --brand-hover: #a08cff;
+  --brand-soft: #241d4a;
+  --brand-text: #b3a1ff;
+  --brand-grad: linear-gradient(135deg, #9179ff 0%, #6d4aff 100%);
+  --chrome: #121217;
+  --chrome-fg: #ededed;
+  --rail: #17171d;
+  --rail-active: #26262f;
+  --panel: #1c1c22;
+  --stage: #0e0e12;
+  --handle-fill: #1c1c22;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--fg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  /* The editor manages its own focus rings on canvas items. */
+  [data-canvas-item]:focus { outline: none; }
+}
+
+@layer utilities {
+  .scrollbar-slim {
+    scrollbar-width: thin;
+    scrollbar-color: var(--track-strong) transparent;
+  }
+  .scrollbar-slim::-webkit-scrollbar { width: 10px; height: 10px; }
+  .scrollbar-slim::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-slim::-webkit-scrollbar-thumb {
+    background: var(--track-strong);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  .scrollbar-slim::-webkit-scrollbar-thumb:hover { background-clip: content-box; background-color: var(--fg-subtle); }
+
+  .scrollbar-none { scrollbar-width: none; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
+
+  /* Transparent-background checkerboard, used behind cut-out images. */
+  .checker {
+    background-image:
+      linear-gradient(45deg, #d7d7dd 25%, transparent 25%),
+      linear-gradient(-45deg, #d7d7dd 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #d7d7dd 75%),
+      linear-gradient(-45deg, transparent 75%, #d7d7dd 75%);
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+  }
+
+  .no-select { user-select: none; -webkit-user-select: none; }
+}
+
+/* Marching-ants marquee for rubber-band selection. */
+@keyframes oc-ants {
+  to { stroke-dashoffset: -8; }
+}
+.oc-ants { animation: oc-ants 0.5s linear infinite; }
