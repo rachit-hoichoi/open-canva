@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useEditor } from "@/store/editor";
 import { MenuSurface, type MenuEntry } from "@open-canva/ui";
+import { copySelection, pasteClipboard } from "./useShortcuts";
 
 /**
  * Right-click menus. Entries and shortcut hints follow the two observed Canva
@@ -31,7 +32,7 @@ export function ContextMenu() {
   const locked = hasSel && s.selected().every((e) => e.locked);
 
   const elementEntries: MenuEntry[] = [
-    { kind: "item", label: "Copy", shortcut: "⌘C", onSelect: () => document.execCommand?.("copy") },
+    { kind: "item", label: "Copy", shortcut: "⌘C", onSelect: copySelection },
     { kind: "item", label: "Duplicate", shortcut: "⌘D", onSelect: s.duplicateSelected },
     { kind: "item", label: "Delete", shortcut: "Delete", danger: true, onSelect: s.removeSelected },
     { kind: "sep" },
@@ -64,10 +65,10 @@ export function ContextMenu() {
   ];
 
   const canvasEntries: MenuEntry[] = [
-    { kind: "item", label: "Paste", shortcut: "⌘V", onSelect: () => {} },
+    { kind: "item", label: "Paste", shortcut: "⌘V", onSelect: pasteClipboard },
     { kind: "item", label: "Select all", shortcut: "⌘A", onSelect: s.selectAll },
     { kind: "sep" },
-    { kind: "item", label: "Duplicate page", shortcut: "⌘D", onSelect: () => s.duplicatePage(s.pageIndex) },
+    { kind: "item", label: "Duplicate page", onSelect: () => s.duplicatePage(s.pageIndex) },
     { kind: "item", label: "Add page", shortcut: "⌘⏎", onSelect: () => s.addPage() },
     { kind: "item", label: "Delete page", danger: true, onSelect: () => s.deletePage(s.pageIndex) },
     { kind: "sep" },

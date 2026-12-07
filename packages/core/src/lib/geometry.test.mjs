@@ -12,7 +12,7 @@
  * OPPOSITE corner exactly where it was on screen, at any rotation.
  */
 import assert from "node:assert/strict";
-import { centerOf, hitTest, resizeBox, aabb, unionBox, computeSnap, SNAP_PX } from "./geometry.ts";
+import { centerOf, hitTest, resizeBox, aabb, unionBox, computeSnap, SNAP_PX, handlePositions, rotateAbout, scaleInto } from "./geometry.ts";
 
 const rad = (d) => (d * Math.PI) / 180;
 const rotatePt = (p, o, deg) => {
@@ -213,6 +213,34 @@ const opposite = { nw: "se", ne: "sw", se: "nw", sw: "ne" };
   const other = { id: "o", kind: "shape", x: 700, y: 0, w: 100, h: 100, rotation: 0 };
   const toOther = computeSnap({ x: 697, y: 300, ...size }, [other], page, 5);
   assert.equal(toOther.dx, 3, "an element's own edge is a snap target");
+}
+
+// ── multi-select transforms work from the START boxes ───────
+{
+  // Scaling two boxes from a 300×100 union into a 600×200 one doubles both,
+  // however many pointermove events it takes to get there.
+  const a = { id: "a", x: 0, y: 0, w: 100, h: 100, rotation: 0 };
+  const b = { id: "b", x: 200, y: 0, w: 100, h: 100, rotation: 0 };
+  const from = unionBox([a, b]);
+  const to = { x: 0, y: 0, w: 600, h: 200, rotation: 0 };
+  const [sa, sb] = scaleInto([a, b], from, to);
+  assert.deepEqual(sa, { id: "a", x: 0, y: 0, w: 200, h: 200 });
+  assert.deepEqual(sb, { id: "b", x: 400, y: 0, w: 200, h: 200 });
+
+  // Rotating a selection turns it as one body: positions orbit the pivot and
+  // each element keeps its own rotation plus the delta.
+  const c = { id: "c", x: 90, y: -10, w: 20, h: 20, rotation: 10 }; // centre (100, 0)
+  const [rc] = rotateAbout([c], { x: 0, y: 0 }, 90);
+  assert.ok(Math.abs(rc.x + c.w / 2) < 1e-9 && Math.abs(rc.y + c.h / 2 - 100) < 1e-9, "centre orbits to (0, 100)");
+  assert.equal(rc.rotation, 100, "own rotation plus the delta");
+  assert.equal(rotateAbout([c], { x: 0, y: 0 }, 355)[0].rotation, 5, "normalised into [0, 360)");
+}
+
+// ── the rotate handle offset is a parameter (screen-constant at any zoom) ───
+{
+  const box = { x: 0, y: 0, w: 100, h: 100, rotation: 0 };
+  assert.equal(handlePositions(box).rotate.y, 146, "46 below the box by default");
+  assert.equal(handlePositions(box, 46 / 0.25).rotate.y, 284, "46 screen px at 25% zoom");
 }
 
 console.log("geometry: all assertions passed");

@@ -105,7 +105,9 @@ function PositionPanel() {
         </div>
       </section>
 
-      <section>
+      {/* One element only: these write absolute values, so with several selected
+          typing X stacked them all at that x, and a group's own box is not drawn. */}
+      {sel.length === 1 && one.kind !== "group" && <section>
         <h3 className="mb-2 text-[12px] font-semibold text-fg-muted">Advanced</h3>
         <div className="grid grid-cols-2 gap-2">
           <Num label="Width" value={Math.round(one.w)} onChange={(v) => up({ w: Math.max(1, v) })} />
@@ -114,7 +116,7 @@ function PositionPanel() {
           <Num label="Y" value={Math.round(one.y)} onChange={(v) => up({ y: v })} />
           <Num label="Rotate" value={Math.round(one.rotation)} onChange={(v) => up({ rotation: v })} suffix="°" />
         </div>
-      </section>
+      </section>}
     </div>
   );
 }
@@ -488,7 +490,7 @@ function Slider({
         type="range" min={min} max={max} step={step} value={value}
         aria-label={label}
         onChange={(e) => onChange(Number(e.target.value))}
-        onPointerUp={() => useEditor.getState().commit()}
+        onPointerDown={() => useEditor.getState().commit()}
         className="h-1 w-full cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
       />
     </label>

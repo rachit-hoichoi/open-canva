@@ -169,6 +169,35 @@ export function makeFrame(shape: ShapeKind, x: number, y: number, size = 320): F
   };
 }
 
+/** The ids plus every member of any group among them, nested groups included. */
+export function expandGroups(ids: string[], els: AnyElement[]): string[] {
+  const out = new Set(ids);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const e of els) {
+      if (e.kind !== "group" || !out.has(e.id)) continue;
+      for (const c of e.childIds) if (!out.has(c)) { out.add(c); grew = true; }
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Clone several elements at once, pointing group members and frame children
+ * at the copies. Cloning one at a time left a copied group referencing the
+ * ORIGINAL members, so moving or deleting the copy acted on the originals.
+ * A reference to an element outside `els` is dropped.
+ */
+export function cloneElements(els: AnyElement[], dx = 0, dy = 0): AnyElement[] {
+  const copies = els.map((e) => cloneElement(e, dx, dy));
+  const fresh = new Map(els.map((e, i) => [e.id, copies[i].id]));
+  return copies.map((c) =>
+    c.kind === "group" ? { ...c, childIds: c.childIds.flatMap((id) => fresh.get(id) ?? []) }
+    : c.kind === "frame" && c.childId ? { ...c, childId: fresh.get(c.childId) }
+    : c,
+  );
+}
+
 /** Deep-clone an element with a fresh id (used by Duplicate / paste). */
 export function cloneElement<T extends AnyElement>(el: T, dx = 0, dy = 0): T {
   return { ...structuredClone(el), id: uid(), x: el.x + dx, y: el.y + dy } as T;

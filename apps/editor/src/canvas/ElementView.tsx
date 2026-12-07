@@ -228,7 +228,10 @@ function ShapeView({ el }: { el: ShapeElement }) {
         d={shapePath(el.shape)}
         fill={el.fill}
         stroke={el.strokeWidth ? el.stroke : "none"}
-        strokeWidth={el.strokeWidth ? (el.strokeWidth * 100) / Math.max(el.w, el.h) : 0}
+        // non-scaling-stroke measures the width outside the 0..100 viewBox, so it
+        // takes the design px as-is; converting to viewBox units as well drew a
+        // 12px border on a 670px star at under 2px.
+        strokeWidth={el.strokeWidth}
         strokeDasharray={dash}
         vectorEffect="non-scaling-stroke"
       />
@@ -236,9 +239,12 @@ function ShapeView({ el }: { el: ShapeElement }) {
   );
 }
 
-function cap(kind: LineElement["startCap"], at: "start" | "end") {
+/** Marker ids are per element: a shared `arrow-end` made every arrowhead take the first line's colour. */
+const capId = (lineId: string, kind: LineElement["startCap"], at: "start" | "end") => `${lineId}-${kind}-${at}`;
+
+function cap(lineId: string, kind: LineElement["startCap"], at: "start" | "end") {
   if (kind === "none") return null;
-  const id = `${kind}-${at}`;
+  const id = capId(lineId, kind, at);
   const flip = at === "start" ? "rotate(180)" : "";
   return (
     <marker id={id} key={id} markerWidth="10" markerHeight="10" refX="5" refY="5" orient="auto">
@@ -264,7 +270,7 @@ function LineView({ el }: { el: LineElement }) {
   return (
     <svg width="100%" height="100%" viewBox={`0 0 ${el.w} ${el.h}`} preserveAspectRatio="none"
          style={{ overflow: "visible", color: el.stroke, display: "block" }}>
-      <defs>{[cap(el.startCap, "start"), cap(el.endCap, "end")]}</defs>
+      <defs>{[cap(el.id, el.startCap, "start"), cap(el.id, el.endCap, "end")]}</defs>
       <path
         d={d}
         fill="none"
@@ -272,8 +278,8 @@ function LineView({ el }: { el: LineElement }) {
         strokeWidth={el.strokeWidth}
         strokeDasharray={dash}
         strokeLinecap="round"
-        markerStart={el.startCap !== "none" ? `url(#${el.startCap}-start)` : undefined}
-        markerEnd={el.endCap !== "none" ? `url(#${el.endCap}-end)` : undefined}
+        markerStart={el.startCap !== "none" ? `url(#${capId(el.id, el.startCap, "start")})` : undefined}
+        markerEnd={el.endCap !== "none" ? `url(#${capId(el.id, el.endCap, "end")})` : undefined}
       />
     </svg>
   );

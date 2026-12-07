@@ -60,7 +60,7 @@ export type HandleId =
  * Corner handles are drawn as 12px circles over a 32px hit area; side handles
  * as 26×16 pills — matching the measured Canva geometry (UX-SPEC §4).
  */
-export function handlePositions(b: Box): Record<HandleId, Pt> {
+export function handlePositions(b: Box, rotateOffset = 46): Record<HandleId, Pt> {
   const o = centerOf(b);
   const r = (x: number, y: number) => rotatePt({ x, y }, o, b.rotation);
   const { x, y, w, h } = b;
@@ -73,8 +73,9 @@ export function handlePositions(b: Box): Record<HandleId, Pt> {
     s: r(x + w / 2, y + h),
     sw: r(x, y + h),
     w: r(x, y + h / 2),
-    // rotate handle sits below the bottom edge; 46px at 100% zoom (observed)
-    rotate: r(x + w / 2, y + h + 46),
+    // rotate handle sits 46 screen px below the bottom edge (observed); the
+    // caller passes 46 / zoom so it stays clear of the bottom handle when zoomed out
+    rotate: r(x + w / 2, y + h + rotateOffset),
   };
 }
 
@@ -176,6 +177,34 @@ export function resizeBox(
   nb.x += anchorBefore.x - anchorAfter.x;
   nb.y += anchorBefore.y - anchorAfter.y;
   return nb;
+}
+
+/**
+ * Multi-select resize: map each START box from the `from` union into `to`.
+ * Always pass the boxes captured when the drag began; scaling the live
+ * elements again on every pointermove compounds the factor.
+ */
+export function scaleInto<T extends Box & { id: string }>(
+  els: T[], from: Box, to: Box,
+): { id: string; x: number; y: number; w: number; h: number }[] {
+  const fx = to.w / from.w, fy = to.h / from.h;
+  return els.map((e) => ({
+    id: e.id,
+    x: to.x + (e.x - from.x) * fx,
+    y: to.y + (e.y - from.y) * fy,
+    w: e.w * fx,
+    h: e.h * fy,
+  }));
+}
+
+/** Multi-select rotate: turn the elements as one body about `c` by `delta` degrees. */
+export function rotateAbout<T extends Box & { id: string }>(
+  els: T[], c: Pt, delta: number,
+): { id: string; x: number; y: number; rotation: number }[] {
+  return els.map((e) => {
+    const n = rotatePt(centerOf(e), c, delta);
+    return { id: e.id, x: n.x - e.w / 2, y: n.y - e.h / 2, rotation: (((e.rotation + delta) % 360) + 360) % 360 };
+  });
 }
 
 /** Angle in degrees from box centre to point, with 0 = up. */

@@ -3,18 +3,25 @@ import { useEditor } from "@/store/editor";
 import type { AnyElement, ImageElement, TextElement } from "@open-canva/core";
 import { ElementView } from "./ElementView";
 import {
-  CURSOR_FOR, type Guide, type HandleId, type Pt, ROTATE_STEP, SNAP_PX,
-  aabb, angleTo, centerOf, computeSnap, handlePositions, hitTest, resizeBox, unionBox,
+  type Box, CURSOR_FOR, type Guide, type HandleId, type Pt, ROTATE_STEP, SNAP_PX,
+  aabb, angleTo, centerOf, computeSnap, expandGroups, handlePositions, hitTest, resizeBox,
+  rotateAbout, scaleInto, unionBox,
 } from "@open-canva/core";
 import { QuickActions } from "./QuickActions";
 import { gradeToFilter, gradeToVignette } from "@open-canva/core";
 
+/** Rotate handle distance below the selection, in screen px (observed). */
+const ROTATE_OFFSET_PX = 46;
+
+// Every transform reads the boxes captured at pointerdown. Re-reading the live
+// elements on each pointermove compounds the change (multi-resize grew to
+// millions of px; the snap probe counted the drag offset twice).
 type Drag =
   | { mode: "none" }
   | { mode: "pan"; sx: number; sy: number; px: number; py: number }
-  | { mode: "move"; sx: number; sy: number; start: Map<string, { x: number; y: number }> }
-  | { mode: "resize"; handle: HandleId; id: string; start: AnyElement }
-  | { mode: "rotate"; id: string; start: AnyElement; center: Pt; grab: number }
+  | { mode: "move"; sx: number; sy: number; start: Map<string, { x: number; y: number }>; box: Box | null }
+  | { mode: "resize"; handle: HandleId; id: string; start: AnyElement; els: AnyElement[] }
+  | { mode: "rotate"; id: string; start: AnyElement; center: Pt; grab: number; els: AnyElement[] }
   | { mode: "marquee"; sx: number; sy: number; x: number; y: number };
 
 export function Stage() {
@@ -43,6 +50,14 @@ export function Stage() {
   const [spaceDown, setSpaceDown] = useState(false);
 
   const st = useEditor;
+
+  // commit() snapshots the CURRENT doc, so it must run before the first change
+  // of a gesture — the same `moved` pattern Timeline uses for clip drags.
+  // Committing on pointerup recorded the already-moved doc, so undo did nothing.
+  const moved = useRef(false);
+  const commitOnce = () => {
+    if (!moved.current) { st.getState().commit(); moved.current = true; }
+  };
 
   /** screen px → design px */
   const toDesign = useCallback(
@@ -95,9 +110,16 @@ export function Stage() {
       if (e.code === "Space" && !isTyping(e)) { setSpaceDown(true); }
     };
     const u = (e: KeyboardEvent) => { if (e.code === "Space") setSpaceDown(false); };
+    // keyup never arrives if the window loses focus mid-press; don't stay stuck panning
+    const b = () => setSpaceDown(false);
     window.addEventListener("keydown", d);
     window.addEventListener("keyup", u);
-    return () => { window.removeEventListener("keydown", d); window.removeEventListener("keyup", u); };
+    window.addEventListener("blur", b);
+    return () => {
+      window.removeEventListener("keydown", d);
+      window.removeEventListener("keyup", u);
+      window.removeEventListener("blur", b);
+    };
   }, []);
 
   // Ctrl/⌘ + wheel zooms about the cursor; plain wheel pans.
@@ -123,29 +145,53 @@ export function Stage() {
     return () => host.removeEventListener("wheel", onWheel);
   }, [st]);
 
-  const selectedEls = page.elements.filter((e) => selection.includes(e.id));
+  // A group stores only its members' ids and its own box is never updated, so
+  // the canvas acts on the members and derives the group's bounds from them.
+  const membersOf = (ids: string[]) => {
+    const all = expandGroups(ids, page.elements);
+    return page.elements.filter((e) => all.includes(e.id) && e.kind !== "group");
+  };
+  const boundsOf = (el: AnyElement): Box | null => (el.kind === "group" ? unionBox(membersOf([el.id])) : el);
+
+  const selAll = expandGroups(selection, page.elements);
+  const selectedEls = page.elements.filter((e) => selAll.includes(e.id) && e.kind !== "group");
   const box = unionBox(selectedEls);
   const single = selectedEls.length === 1 ? selectedEls[0] : null;
+  const anyLocked = page.elements.some((e) => e.locked && selAll.includes(e.id));
+
+  /** Topmost visible element under p (elements render back→front). Locked ones hit too, so they can be unlocked. */
+  const hitAt = (p: Pt): AnyElement | null => {
+    for (let i = page.elements.length - 1; i >= 0; i--) {
+      const el = page.elements[i];
+      const b = el.hidden ? null : boundsOf(el);
+      if (b && hitTest(b, p)) return el;
+    }
+    return null;
+  };
 
   // ─────────── pointer handling ───────────
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // clicks inside the inline text editor place the caret; they are not drags
+    if ((e.target as HTMLElement).tagName === "TEXTAREA") return;
     if (e.button === 1 || spaceDown || tool === "select" && e.button === 0 && e.altKey) {
       setDrag({ mode: "pan", sx: e.clientX, sy: e.clientY, px: panX, py: panY });
       (e.target as Element).setPointerCapture(e.pointerId);
       return;
     }
+    if (e.button === 2) {
+      // right-click targets what is under the cursor, as a left click would; the
+      // menu's Delete/Duplicate used to act on whatever was selected before
+      const hit = hitAt(toDesign(e.clientX, e.clientY));
+      if (!hit) st.getState().clearSelection();
+      else if (!selection.includes(hit.id)) st.getState().select([hit.id]);
+      return;
+    }
     if (e.button !== 0) return;
 
     const p = toDesign(e.clientX, e.clientY);
-
-    // topmost hit wins (elements render back→front)
-    let hit: AnyElement | null = null;
-    for (let i = page.elements.length - 1; i >= 0; i--) {
-      const el = page.elements[i];
-      if (el.hidden || el.locked) continue;
-      if (hitTest(el, p)) { hit = el; break; }
-    }
+    const hit = hitAt(p);
+    moved.current = false;
 
     if (!hit) {
       st.getState().clearSelection();
@@ -157,27 +203,37 @@ export function Stage() {
     const already = selection.includes(hit.id);
     if (e.shiftKey) {
       st.getState().toggleSelect(hit.id);
+      if (already) return; // shift-click deselected it; don't drag it anyway
     } else if (!already) {
       st.getState().select([hit.id]);
     }
+    if (hit.locked) return; // locked: selectable, not movable
 
-    const ids = e.shiftKey || already ? [...new Set([...selection, hit.id])] : [hit.id];
-    const start = new Map<string, { x: number; y: number }>();
-    for (const el of page.elements) if (ids.includes(el.id)) start.set(el.id, { x: el.x, y: el.y });
-    setDrag({ mode: "move", sx: p.x, sy: p.y, start });
+    const movers = membersOf(e.shiftKey || already ? [...selection, hit.id] : [hit.id]).filter((el) => !el.locked);
+    const start = new Map(movers.map((el) => [el.id, { x: el.x, y: el.y }]));
+    setDrag({ mode: "move", sx: p.x, sy: p.y, start, box: unionBox(movers) });
     (e.target as Element).setPointerCapture(e.pointerId);
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const hit = hitAt(toDesign(e.clientX, e.clientY));
+    if (hit?.kind !== "text" || hit.locked) return;
+    st.getState().select([hit.id]);
+    st.getState().setEditingText(hit.id);
   };
 
   const beginHandle = (e: React.PointerEvent, handle: HandleId) => {
     e.stopPropagation();
-    if (!single && !box) return;
-    const target = single ?? ({ ...box!, id: "__multi__", kind: "group", opacity: 1, childIds: [] } as AnyElement);
+    if (!box || anyLocked) return;
+    moved.current = false;
+    const target = single ?? ({ ...box, id: "__multi__", kind: "group", opacity: 1, childIds: [] } as AnyElement);
+    const els = structuredClone(selectedEls);
     if (handle === "rotate") {
       const c = centerOf(target);
       const p = toDesign(e.clientX, e.clientY);
-      setDrag({ mode: "rotate", id: target.id, start: structuredClone(target), center: c, grab: angleTo(c, p) });
+      setDrag({ mode: "rotate", id: target.id, start: structuredClone(target), center: c, grab: angleTo(c, p), els });
     } else {
-      setDrag({ mode: "resize", handle, id: target.id, start: structuredClone(target) });
+      setDrag({ mode: "resize", handle, id: target.id, start: structuredClone(target), els });
     }
     (e.target as Element).setPointerCapture(e.pointerId);
   };
@@ -198,8 +254,9 @@ export function Stage() {
       const x1 = Math.min(drag.sx, p.x), x2 = Math.max(drag.sx, p.x);
       const y1 = Math.min(drag.sy, p.y), y2 = Math.max(drag.sy, p.y);
       const inside = page.elements.filter((el) => {
-        if (el.hidden || el.locked) return false;
-        const b = aabb(el);
+        const bounds = el.hidden || el.locked ? null : boundsOf(el);
+        if (!bounds) return false;
+        const b = aabb(bounds);
         return b.x >= x1 && b.y >= y1 && b.x + b.w <= x2 && b.y + b.h <= y2;
       });
       s.select(inside.map((el) => el.id));
@@ -211,17 +268,18 @@ export function Stage() {
       let dy = p.y - drag.sy;
       if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
 
-      // snap the union box against page + the elements we are not moving
-      const movingIds = new Set(drag.start.keys());
-      const moving = unionBox(page.elements.filter((el) => movingIds.has(el.id)));
+      // snap the START union box, offset by this drag, against page + the elements we are not moving
+      const moving = drag.box;
       if (moving && showGuides) {
         const probe = { x: moving.x + dx, y: moving.y + dy, w: moving.w, h: moving.h };
-        const others = page.elements.filter((el) => !movingIds.has(el.id) && !el.hidden);
+        const others = page.elements.filter((el) => !drag.start.has(el.id) && !el.hidden && el.kind !== "group");
         const snapped = computeSnap(probe, others, { w: doc.width, h: doc.height }, SNAP_PX / zoom);
         dx += snapped.dx; dy += snapped.dy;
         setGuides(snapped.guides);
       }
 
+      if (!moved.current && !dx && !dy) return; // a click, not a drag: no history entry
+      commitOnce();
       for (const [id, o] of drag.start) {
         s.updateElement(id, { x: o.x + dx, y: o.y + dy }, true);
       }
@@ -229,23 +287,22 @@ export function Stage() {
     }
 
     if (drag.mode === "resize") {
+      const multi = drag.id === "__multi__";
+      const corner = drag.handle.length === 2;
       const nb = resizeBox(drag.start, drag.handle, p, {
-        proportional: e.shiftKey || drag.start.kind === "image" && drag.handle.length === 2,
+        proportional: e.shiftKey || corner && (multi || drag.start.kind === "image"),
         fromCenter: e.altKey,
         min: 8,
       });
-      if (drag.id === "__multi__") {
-        // scale every selected element proportionally inside the new box
-        const o = drag.start;
-        const fx = nb.w / o.w, fy = nb.h / o.h;
-        for (const el of selectedEls) {
-          s.updateElement(el.id, {
-            x: nb.x + (el.x - o.x) * fx,
-            y: nb.y + (el.y - o.y) * fy,
-            w: el.w * fx,
-            h: el.h * fy,
-          }, true);
-        }
+      commitOnce();
+      if (multi) {
+        // scale every selected element inside the new box, from where it started
+        const fy = nb.h / drag.start.h;
+        scaleInto(drag.els, drag.start, nb).forEach((u, i) => {
+          const el = drag.els[i];
+          const font = el.kind === "text" && corner ? { fontSize: Math.max(4, Math.round(el.fontSize * fy)) } : {};
+          s.updateElement(u.id, { x: u.x, y: u.y, w: u.w, h: u.h, ...font } as Partial<AnyElement>, true);
+        });
       } else {
         const patch: Partial<AnyElement> = { x: nb.x, y: nb.y, w: nb.w, h: nb.h };
         // Corner-dragging text scales the type; side handles reflow only.
@@ -262,21 +319,20 @@ export function Stage() {
       const a = angleTo(drag.center, p);
       let rot = drag.start.rotation + (a - drag.grab);
       if (e.shiftKey) rot = Math.round(rot / ROTATE_STEP) * ROTATE_STEP;
-      rot = ((rot % 360) + 360) % 360;
+      commitOnce();
       if (drag.id === "__multi__") {
-        for (const el of selectedEls) s.updateElement(el.id, { rotation: rot }, true);
+        // the union box starts at rotation 0, so `rot` is the delta: turn the selection as one body
+        for (const u of rotateAbout(drag.els, drag.center, rot)) {
+          s.updateElement(u.id, { x: u.x, y: u.y, rotation: u.rotation }, true);
+        }
       } else {
-        s.updateElement(drag.id, { rotation: rot }, true);
+        s.updateElement(drag.id, { rotation: ((rot % 360) + 360) % 360 }, true);
       }
     }
   };
 
+  // History was pushed by commitOnce() before the first change of the gesture.
   const endDrag = () => {
-    // One history entry per gesture: snapshot was taken on the first commit,
-    // so push a commit now only if we actually transformed something.
-    if (drag.mode === "move" || drag.mode === "resize" || drag.mode === "rotate") {
-      st.getState().commit();
-    }
     setDrag({ mode: "none" });
     setGuides([]);
   };
@@ -285,7 +341,11 @@ export function Stage() {
     spaceDown || drag.mode === "pan" ? "grabbing" :
     drag.mode === "marquee" ? "crosshair" : "default";
 
-  const handles = box ? handlePositions(box) : null;
+  // A single element gets its own rotated frame, so the handles sit on its real
+  // corners — the frame resizeBox works in. Drawing them on the axis-aligned
+  // bounds made a rotated element jump on the first resize move.
+  const frame = single ?? box;
+  const handles = frame ? handlePositions(frame, ROTATE_OFFSET_PX / zoom) : null;
   const showChrome = !!box && !editingTextId;
 
   return (
@@ -297,6 +357,7 @@ export function Stage() {
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onDoubleClick={onDoubleClick}
     >
       {showRulers && <Rulers width={doc.width} height={doc.height} zoom={zoom} panX={panX} panY={panY} />}
 
@@ -376,18 +437,21 @@ export function Stage() {
       )}
 
       {/* selection chrome */}
-      {showChrome && box && handles && (
+      {showChrome && box && frame && handles && (
         <>
           {/* outline */}
           <div
             className="pointer-events-none absolute border"
             style={{
-              left: panX + box.x * zoom, top: panY + box.y * zoom,
-              width: box.w * zoom, height: box.h * zoom,
+              left: panX + frame.x * zoom, top: panY + frame.y * zoom,
+              width: frame.w * zoom, height: frame.h * zoom,
+              transform: frame.rotation ? `rotate(${frame.rotation}deg)` : undefined,
               borderColor: "var(--brand)",
               background: "color-mix(in srgb, var(--brand) 7%, transparent)",
             }}
           />
+          {/* locked: outline and quick actions (to unlock) only, no transform handles */}
+          {!anyLocked && <>
           {/* corner handles — 12px visual inside a 32px hit area (observed) */}
           {(["nw", "ne", "se", "sw"] as HandleId[]).map((h) => (
             <div
@@ -432,6 +496,7 @@ export function Stage() {
                   className="block border bg-[var(--handle-fill)]"
                   style={{
                     width: vertical ? 6 : 18, height: vertical ? 18 : 6,
+                    transform: frame.rotation ? `rotate(${frame.rotation}deg)` : undefined,
                     borderRadius: 3,
                     borderColor: "var(--handle)",
                     boxShadow: "rgba(57,70,96,.14) 0 0 4px 1px, rgba(43,53,74,.3) 0 1px 2px",
@@ -457,6 +522,7 @@ export function Stage() {
               </svg>
             </span>
           </div>
+          </>}
 
           <QuickActions box={box} zoom={zoom} panX={panX} panY={panY} />
         </>
@@ -475,6 +541,8 @@ function TextEditor({ el }: { el: TextElement }) {
   const update = useEditor((s) => s.updateElement);
   const setEditing = useEditor((s) => s.setEditingText);
   const ref = useRef<HTMLTextAreaElement>(null);
+  // snapshot before the first keystroke, not on blur (blur recorded the edited text)
+  const committed = useRef(false);
 
   useEffect(() => {
     ref.current?.focus();
@@ -485,8 +553,14 @@ function TextEditor({ el }: { el: TextElement }) {
     <textarea
       ref={ref}
       defaultValue={el.text}
-      onChange={(e) => update(el.id, { text: e.target.value } as Partial<AnyElement>, true)}
-      onBlur={() => { useEditor.getState().commit(); setEditing(null); }}
+      onChange={(e) => {
+        if (!committed.current) { useEditor.getState().commit(); committed.current = true; }
+        // grow the box with the text; a fixed box scrolled the first lines out of view
+        // (scrollHeight is layout px = design px; the stage zoom is a transform)
+        const h = Math.max(el.h, e.target.scrollHeight);
+        update(el.id, { text: e.target.value, h } as Partial<AnyElement>, true);
+      }}
+      onBlur={() => setEditing(null)}
       onKeyDown={(e) => {
         if (e.key === "Escape") { e.currentTarget.blur(); }
         e.stopPropagation();

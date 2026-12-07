@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useEditor } from "@/store/editor";
-import { cloneElement } from "@open-canva/core";
+import { cloneElements, expandGroups } from "@open-canva/core";
 import type { AnyElement } from "@open-canva/core";
 import { saveCurrent } from "@/lib/persistence";
 
@@ -10,7 +10,44 @@ import { saveCurrent } from "@/lib/persistence";
  * conventional editor bindings.
  */
 let clipboard: AnyElement[] = [];
-let styleClipboard: Partial<AnyElement> | null = null;
+// Style is only meaningful between elements of the same kind, and must never
+// carry identity or content: pasting a text's "style" used to copy its kind and
+// text too, turning the target shape into a text box.
+let styleClipboard: { kind: AnyElement["kind"]; style: Partial<AnyElement> } | null = null;
+
+type State = ReturnType<typeof useEditor.getState>;
+/** The selection with every group's members, so copies and nudges carry them along. */
+const withMembers = (s: State) => {
+  const els = s.page().elements;
+  const ids = expandGroups(s.selection, els);
+  return els.filter((e) => ids.includes(e.id));
+};
+
+/** Copy the selection, group members included. Shared by ⌘C and the context menu. */
+export function copySelection() {
+  clipboard = withMembers(useEditor.getState()).map((el) => structuredClone(el));
+}
+
+/** Copy the first selected element's style. Shared by ⌥⌘C and the toolbar's Copy style. */
+export function copyStyle() {
+  const one = useEditor.getState().selected()[0];
+  if (!one || one.kind === "group") return;
+  const {
+    id, kind, x, y, w, h, rotation, name, locked, hidden,
+    text, src, frameId, childId, childIds, ...style
+  } = one as AnyElement & Record<string, unknown>;
+  styleClipboard = { kind, style: style as Partial<AnyElement> };
+}
+
+/** Paste fresh copies, offset so they don't hide the originals. Shared by ⌘V and the context menu. */
+export function pasteClipboard() {
+  if (!clipboard.length) return;
+  const s = useEditor.getState();
+  s.commit();
+  const copies = cloneElements(clipboard, 24, 24);
+  const pages = s.doc.pages.map((p, i) => (i === s.pageIndex ? { ...p, elements: [...p.elements, ...copies] } : p));
+  s.set({ doc: { ...s.doc, pages, updatedAt: Date.now() }, selection: copies.map((c) => c.id) });
+}
 
 export function useShortcuts() {
   useEffect(() => {
@@ -27,35 +64,32 @@ export function useShortcuts() {
         else s.clearSelection();
         return;
       }
-      if (typing) return;
+      // A focused slider is not text entry and has no undo of its own: let ⌘Z/⌘Y
+      // through, or undo straight after a slider drag silently did nothing.
+      const slider = t instanceof HTMLInputElement && t.type === "range";
+      if (typing && !(slider && mod && /^[zy]$/i.test(e.key))) return;
 
       // ——— clipboard ———
       if (mod && e.key.toLowerCase() === "c") {
-        if (e.altKey) {
-          const one = s.selected()[0];
-          if (one) {
-            const { id, x, y, w, h, rotation, ...style } = one as AnyElement & Record<string, unknown>;
-            styleClipboard = style as Partial<AnyElement>;
-          }
-        } else {
-          clipboard = s.selected().map((el) => structuredClone(el));
-        }
+        if (e.altKey) copyStyle();
+        else copySelection();
         e.preventDefault(); return;
       }
       if (mod && e.key.toLowerCase() === "v") {
-        if (e.altKey && styleClipboard) { s.updateSelected(styleClipboard); }
-        else if (clipboard.length) {
-          s.commit();
-          const copies = clipboard.map((el) => cloneElement(el, 24, 24));
-          const pages = s.doc.pages.map((p, i) =>
-            i === s.pageIndex ? { ...p, elements: [...p.elements, ...copies] } : p,
-          );
-          s.set({ doc: { ...s.doc, pages }, selection: copies.map((c) => c.id) });
+        if (e.altKey && styleClipboard) {
+          const { kind, style } = styleClipboard;
+          const targets = withMembers(s).filter((el) => el.kind === kind && !el.locked);
+          if (targets.length) {
+            s.commit();
+            for (const el of targets) s.updateElement(el.id, style, true);
+          }
+        } else {
+          pasteClipboard();
         }
         e.preventDefault(); return;
       }
       if (mod && e.key.toLowerCase() === "x") {
-        clipboard = s.selected().map((el) => structuredClone(el));
+        copySelection();
         s.removeSelected();
         e.preventDefault(); return;
       }
@@ -125,9 +159,11 @@ export function useShortcuts() {
       if (e.key.startsWith("Arrow") && s.selection.length) {
         const step = e.shiftKey ? 10 : 1;
         const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key as string];
-        if (d) {
+        // a group's box is derived from its members, so move the members; locked ones stay
+        const movers = withMembers(s).filter((el) => el.kind !== "group" && !el.locked);
+        if (d && movers.length) {
           s.commit();
-          for (const el of s.selected()) s.updateElement(el.id, { x: el.x + d[0], y: el.y + d[1] }, true);
+          for (const el of movers) s.updateElement(el.id, { x: el.x + d[0], y: el.y + d[1] }, true);
           e.preventDefault();
         }
         return;
