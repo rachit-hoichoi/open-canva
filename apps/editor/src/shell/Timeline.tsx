@@ -198,7 +198,7 @@ export function Timeline() {
 
   return (
     <div
-      className="absolute inset-x-0 bottom-0 z-10 flex flex-col border-t border-[var(--border)] bg-[var(--bg)]"
+      className="relative z-10 flex shrink-0 flex-col border-t border-[var(--border)] bg-[var(--bg)]"
       style={{ height: 232 }}
     >
       <Transport

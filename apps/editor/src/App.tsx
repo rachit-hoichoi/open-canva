@@ -52,8 +52,12 @@ export default function App() {
       <div className="flex min-h-0 flex-1">
         <Rail />
         <PanelHost />
-        <main className="relative min-w-0 flex-1 overflow-hidden" style={{ background: "var(--stage)" }} data-stage>
-          <Stage />
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden" style={{ background: "var(--stage)" }} data-stage>
+          {/* The stage gets only the space above the timeline: overlaid, the
+              timeline hid the bottom of the frame and Fit centred the page behind it. */}
+          <div className="relative min-h-0 flex-1">
+            <Stage />
+          </div>
           <ContextToolbar />
           <SidePanels />
           {doc.video ? <Timeline /> : <PagesStrip />}

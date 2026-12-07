@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { AnyElement, AudioAsset, BrandKit, Clip, ColorGrade, DesignDoc, Page, Tool } from "@open-canva/core";
-import { cloneElement, makeDoc, makePage, sceneClip, uid } from "@open-canva/core";
+import { cloneElements, expandGroups, makeDoc, makePage, sceneClip, uid, unionBox } from "@open-canva/core";
 import { clipDuration } from "@open-canva/core";
 import { rippleDelete, splitClip, trimClip } from "@open-canva/core";
 import { audioDuration, clipUid, loopToFill, makeClip, makeTrack, projectDuration } from "@open-canva/core";
@@ -332,7 +332,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     const copy: Page = {
       ...structuredClone(src),
       id: uid("p"),
-      elements: src.elements.map((e) => cloneElement(e)),
+      elements: cloneElements(src.elements),
     };
     const pages = [...s.doc.pages];
     pages.splice(i + 1, 0, copy);
@@ -419,7 +419,8 @@ export const useEditor = create<EditorState>((set, get) => ({
     const s = get();
     if (!s.selection.length) return;
     if (!transient) s.commit();
-    const ids = new Set(s.selection);
+    // a group's members take the edit too: the group itself is never drawn
+    const ids = new Set(expandGroups(s.selection, s.page().elements));
     const pages = s.doc.pages.map((p, i) =>
       i === s.pageIndex
         ? { ...p, elements: p.elements.map((e) => (ids.has(e.id) ? ({ ...e, ...patch } as AnyElement) : e)) }
@@ -430,9 +431,12 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   removeSelected: () => {
     const s = get();
-    if (!s.selection.length) return;
+    // a group goes with its members; locked elements stay put
+    const els = s.page().elements;
+    const unlocked = (id: string) => !els.find((e) => e.id === id)?.locked;
+    const ids = new Set(expandGroups(s.selection.filter(unlocked), els).filter(unlocked));
+    if (!ids.size) return;
     s.commit();
-    const ids = new Set(s.selection);
     const pages = s.doc.pages.map((p, i) =>
       i === s.pageIndex ? { ...p, elements: p.elements.filter((e) => !ids.has(e.id)) } : p,
     );
@@ -443,14 +447,16 @@ export const useEditor = create<EditorState>((set, get) => ({
     const s = get();
     if (!s.selection.length) return;
     s.commit();
-    const ids = new Set(s.selection);
-    const copies: AnyElement[] = [];
-    const pages = s.doc.pages.map((p, i) => {
-      if (i !== s.pageIndex) return p;
-      for (const e of p.elements) if (ids.has(e.id)) copies.push(cloneElement(e, 16, 16));
-      return { ...p, elements: [...p.elements, ...copies] };
+    // copy group members too, and point the group copy at the member copies
+    const ids = new Set(expandGroups(s.selection, s.page().elements));
+    const sel = new Set(s.selection);
+    const originals = s.page().elements.filter((e) => ids.has(e.id));
+    const copies = cloneElements(originals, 16, 16);
+    const pages = s.doc.pages.map((p, i) => (i === s.pageIndex ? { ...p, elements: [...p.elements, ...copies] } : p));
+    set({
+      doc: { ...s.doc, pages, updatedAt: Date.now() },
+      selection: copies.filter((_, i) => sel.has(originals[i].id)).map((c) => c.id),
     });
-    set({ doc: { ...s.doc, pages, updatedAt: Date.now() }, selection: copies.map((c) => c.id) });
   },
 
   select: (ids) => set({ selection: ids, editingTextId: null }),
@@ -467,26 +473,36 @@ export const useEditor = create<EditorState>((set, get) => ({
   bringToFront: () => reorder(get, set, "front"),
   sendToBack: () => reorder(get, set, "back"),
 
+  /**
+   * Align each selected unit — an element, or a group's members as one body —
+   * by its VISIBLE bounds. Patching raw x/y pushed rotated elements past the
+   * page edge and left groups untouched. Locked units stay put.
+   */
   alignSelection: (how) => {
     const s = get();
-    const sel = s.selected();
-    if (!sel.length) return;
-    s.commit();
+    const els = s.page().elements;
     const W = s.doc.width, H = s.doc.height;
-    const patch = (e: AnyElement): Partial<AnyElement> => {
-      switch (how) {
-        case "left": return { x: 0 };
-        case "center": return { x: (W - e.w) / 2 };
-        case "right": return { x: W - e.w };
-        case "top": return { y: 0 };
-        case "middle": return { y: (H - e.h) / 2 };
-        case "bottom": return { y: H - e.h };
-      }
-    };
-    const ids = new Set(s.selection);
+    const moves = new Map<string, { dx: number; dy: number }>();
+    for (const id of s.selection) {
+      const all = expandGroups([id], els);
+      const unit = els.filter((e) => all.includes(e.id) && e.kind !== "group");
+      const b = unionBox(unit);
+      if (!b || els.some((e) => all.includes(e.id) && e.locked)) continue;
+      const dx = how === "left" ? -b.x : how === "center" ? (W - b.w) / 2 - b.x : how === "right" ? W - b.w - b.x : 0;
+      const dy = how === "top" ? -b.y : how === "middle" ? (H - b.h) / 2 - b.y : how === "bottom" ? H - b.h - b.y : 0;
+      for (const e of unit) moves.set(e.id, { dx, dy });
+    }
+    if (!moves.size) return;
+    s.commit();
     const pages = s.doc.pages.map((p, i) =>
       i === s.pageIndex
-        ? { ...p, elements: p.elements.map((e) => (ids.has(e.id) ? ({ ...e, ...patch(e) } as AnyElement) : e)) }
+        ? {
+            ...p,
+            elements: p.elements.map((e) => {
+              const m = moves.get(e.id);
+              return m ? ({ ...e, x: e.x + m.dx, y: e.y + m.dy } as AnyElement) : e;
+            }),
+          }
         : p,
     );
     set({ doc: { ...s.doc, pages, updatedAt: Date.now() } });
@@ -816,7 +832,8 @@ function reorder(
   const s = get();
   if (!s.selection.length) return;
   s.commit();
-  const ids = new Set(s.selection);
+  // a group's members are what is drawn, so they are what moves in the stack
+  const ids = new Set(expandGroups(s.selection, s.page().elements));
   const pages = s.doc.pages.map((p, i) => {
     if (i !== s.pageIndex) return p;
     const els = [...p.elements];

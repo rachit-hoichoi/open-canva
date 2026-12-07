@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { useEditor } from "@/store/editor";
 import { useSelectedElements } from "@/store/hooks";
+import { copyStyle } from "./useShortcuts";
 import type { ImageElement, LineElement, ShapeElement, TextElement } from "@open-canva/core";
 import { Popover } from "@open-canva/ui";
 import { ColorField } from "@/ui/ColorField";
@@ -50,7 +51,8 @@ export function ContextToolbar() {
         <Pill onClick={() => setSidePanel("transparency")} active={sidePanel === "transparency"} title="Transparency">
           <Blend className="size-4" />
         </Pill>
-        <Pill onClick={() => navigator.clipboard?.writeText("style")} title="Copy style">
+        {/* wrote the literal text "style" to the system clipboard; now feeds ⌥⌘V */}
+        <Pill onClick={copyStyle} title="Copy style (paste with ⌥⌘V)">
           <Palette className="size-4" />
         </Pill>
         <Pill onClick={() => useEditor.getState().removeSelected()} title="Delete">
@@ -248,7 +250,7 @@ function SpacingSlider({
         min={min} max={max} step={step} value={value}
         onChange={(e) => onChange(Number(e.target.value))}
         // One history entry per drag, not one per pixel of travel.
-        onPointerUp={() => useEditor.getState().commit()}
+        onPointerDown={() => useEditor.getState().commit()}
         className="h-1 w-full cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
         aria-label={label}
       />
@@ -267,7 +269,7 @@ function ShapeControls({ el }: { el: ShapeElement }) {
         <input
           type="range" min={0} max={40} value={el.strokeWidth}
           onChange={(e) => up({ strokeWidth: Number(e.target.value) } as Partial<ShapeElement>, true)}
-          onPointerUp={() => useEditor.getState().commit()}
+          onPointerDown={() => useEditor.getState().commit()}
           className="h-1 w-20 cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
           aria-label="Border weight"
         />
@@ -277,7 +279,7 @@ function ShapeControls({ el }: { el: ShapeElement }) {
         <input
           type="range" min={0} max={120} value={el.cornerRadius}
           onChange={(e) => up({ cornerRadius: Number(e.target.value) } as Partial<ShapeElement>, true)}
-          onPointerUp={() => useEditor.getState().commit()}
+          onPointerDown={() => useEditor.getState().commit()}
           className="h-1 w-20 cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
           aria-label="Corner radius"
         />
@@ -298,7 +300,7 @@ function LineControls({ el }: { el: LineElement }) {
         <input
           type="range" min={1} max={40} value={el.strokeWidth}
           onChange={(e) => up({ strokeWidth: Number(e.target.value) } as Partial<LineElement>, true)}
-          onPointerUp={() => useEditor.getState().commit()}
+          onPointerDown={() => useEditor.getState().commit()}
           className="h-1 w-20 cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
           aria-label="Line weight"
         />
@@ -336,7 +338,7 @@ function ImageControls({ el }: { el: ImageElement }) {
         <input
           type="range" min={0} max={200} value={el.cornerRadius}
           onChange={(e) => up({ cornerRadius: Number(e.target.value) } as Partial<ImageElement>, true)}
-          onPointerUp={() => useEditor.getState().commit()}
+          onPointerDown={() => useEditor.getState().commit()}
           className="h-1 w-20 cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
           aria-label="Corner radius"
         />
