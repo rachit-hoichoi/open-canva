@@ -33,7 +33,7 @@ export function ProjectsPanel() {
     <div className="scrollbar-slim flex h-full flex-col overflow-y-auto pb-6">
       <SectionRow title="Start a new design">
         <div className="grid grid-cols-2 gap-2 px-4">
-          {Object.entries(PRESETS).slice(0, 8).map(([k, p]) => (
+          {Object.entries(PRESETS).map(([k, p]) => (
             <button
               key={k}
               onClick={() => { stashCurrent(); newDoc(k); }}

@@ -1,4 +1,8 @@
 @import "tailwindcss";
+/* Tailwind only scans this app by default. Without this, classes used only in
+   packages/ui (e.g. the menus' z-[200]) were never generated, so the Resize
+   menu opened underneath the side panel. */
+@source "../../../packages/ui/src";
 @import "@open-canva/tokens/theme.css";
 
 /* ------------------------------------------------------------------
