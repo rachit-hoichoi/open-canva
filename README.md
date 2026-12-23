@@ -38,27 +38,49 @@ The distinction matters, so it is worth stating plainly:
 | --- | --- |
 | **The UX is modelled on Canva** | Where a handle sits, what the contextual toolbar shows for a text box versus a shape, which entries a right-click menu has, how the rail switches panels, what the video timeline is made of — observed, measured, matched. |
 | **The UI is ours** | Our own layout, type scale, colour, spacing, icons and components. |
-| **No Canva anything is bundled** | No Canva code, assets, fonts, icons, templates, imagery or branding. The eight built-in templates are generated from primitives at runtime by [`templates.ts`](packages/core/src/lib/templates.ts). |
+| **No Canva anything is bundled** | No Canva code, assets, fonts, icons, templates, imagery or branding. The 26 built-in templates are generated from primitives at runtime by [`templates.ts`](packages/core/src/lib/templates.ts) and [`templatesMore.ts`](packages/core/src/lib/templatesMore.ts). |
 
 ## Features
 
 ### Documents
-14 presets — presentation, social post, story, print, business card, video —
-multi-page with duplicate/reorder/delete, and autosave to `localStorage`.
+A home screen with search, folders, copies and thumbnails of every design.
+Presets for presentations, social posts, stories, print, business cards, video
+and whiteboards, or any size in pixels. Resizing moves and scales what is on the
+pages to suit the new shape instead of leaving it behind.
+
+Designs save themselves to **IndexedDB**. Pictures, footage and fonts are kept
+as files beside the designs, so a design with 80 MB of photos does not have to
+fit in the 5 MB that `localStorage` allows. Designs saved by older versions are
+moved over the first time the app opens.
+
+PowerPoint files open as editable designs, and a design can be exported to and
+imported from JSON.
 
 ### Canvas
 Pan (space-drag or wheel), zoom about the cursor (⌘/Ctrl+wheel), fit-to-screen,
 marquee select, multi-select, **rotation-aware hit testing**, 8 resize handles
 plus rotate, proportional and from-centre resize, smart guides with snapping,
-lock, group/ungroup, and full z-order control.
+rulers, lock, flip, group/ungroup, and full z-order control. Files can be
+dropped or pasted straight onto the page; cells copied from a spreadsheet
+become a table.
 
 ### Elements
-Text, shapes with corner radius and stroke, lines with five cap styles and three
-routings, images with filters and crop fit, and frames with clipping paths.
+- **Shapes and lines** — 22 shapes with gradient fills, dashed borders and
+  corner radius; lines with five cap styles and three routings
+- **Icons** — 198 of them, each a vector that can be recoloured
+- **Pictures** — crop, flip, filters, one-click looks, and a background remover
+  for pictures with a plain backdrop
+- **Frames and photo grids** — drop a picture in and it is clipped to the shape
+- **Tables and charts** — eight chart types, edited as cells or pasted from a
+  spreadsheet or CSV
+- **Drawing** — pen, marker, highlighter, eraser, signatures and sticky notes
+- **Footage** — trim, volume, loop and filters
 
 ### Text
-A font picker with curated pairings; size, weight, style, case, alignment and
-lists; letter-spacing and line-height behind a Spacing popover; and all ten
+A font picker with 36 families, curated pairings and **your own font files**;
+size, weight, style, case, alignment and lists; letter-spacing and line-height
+behind a Spacing popover; links, and styling for **part of a text
+box**, so one word can have its own colour or font; and all ten
 observed effects — drop, lift, hollow, splice, outline, echo, glitch, neon and
 background.
 
@@ -69,8 +91,17 @@ the canvas and the exported SVG, so a curve cannot look like one thing on
 screen and another in the downloaded file.
 
 ### Brand kit
-Colours, heading/subheading/body fonts and logos, wired through to every colour
-picker and the text panel.
+As many kits as you have brands, each with colours, heading/subheading/body
+fonts and logos, wired through to every colour picker and the text panel.
+
+### Animation and presenting
+25 element animations on enter, exit or both, and seven page transitions.
+Animation is a pure function of time in `@open-canva/core`, so Present mode, GIF
+and MP4 show the same frame for the same second.
+
+Present full screen, or open the presenter view: this page, the next one, your
+notes and a timer for you, and a separate window for the audience. Pages can be
+hidden from the show, and links work while presenting and in downloaded PDFs.
 
 ### Video
 A timeline built for real edits, not a filmstrip:
@@ -120,14 +151,33 @@ in the middle instead of jumping to full volume; and seeking into a sped-up
 clip advances the source offset by the elapsed time *scaled by speed*.
 
 ### Export
-PNG, JPG, SVG and PDF, all through one SVG → canvas path.
 
-> **Caveat:** remote images must be CORS-enabled or the canvas taints and export
-> throws. Uploads are data URLs, so they are always fine.
+| | |
+| --- | --- |
+| **PNG, JPG, SVG** | one page, or all of them in a zip; transparent backgrounds for PNG and SVG; up to 4x |
+| **PDF** | text can be selected and links work |
+| **PDF for print** | bleed, crop marks and CMYK colours |
+| **PowerPoint** | text, shapes, lines, tables and plain pictures stay editable; charts and filtered photos go in as pictures |
+| **GIF** | animations and transitions included |
+| **MP4** | H.264, with footage, animations, transitions and the mixed sound track |
+
+Everything is made on your computer; nothing is uploaded. Every format is drawn
+from the same list of instructions the canvas draws
+([`scene.ts`](packages/core/src/lib/scene.ts)), so what is on screen is what
+downloads.
+
+> **Caveats.** A picture linked from another website is drawn as a grey box if
+> that site does not allow it to be read (CORS); uploads are always fine. Print
+> PDFs are pictures of the page, so their text cannot be selected, the colours
+> are converted without a printer profile, and they are not certified PDF/X. MP4
+> needs a browser with WebCodecs. PowerPoint has no equal for lift, outline and
+> background text effects, so those are lost there.
 
 ### History
-Snapshot undo/redo with a transient flag, so one drag gesture is one undo entry.
-Selection survives undo, as it does in Canva.
+Undo/redo with a transient flag, so one drag gesture is one undo entry. Each
+entry holds the previous document **by reference**, not as a copy, so eighty
+steps of a design full of photos cost next to nothing. Selection survives undo,
+as it does in Canva.
 
 ### Keyboard
 
@@ -136,14 +186,14 @@ Selection survives undo, as it does in Canva.
 
 | | |
 | --- | --- |
-| Clipboard | `⌘C` `⌥⌘C` (copy style) `⌘V` `⌘X` `⌘D` |
-| History | `⌘Z` `⇧⌘Z` |
-| Selection | `⌘A`, `Delete`, arrows (`⇧` for 10 px) |
-| Arrange | `⌘]` `⌘[`, `⌘G` `⇧⌘G`, `⌥⇧L` (lock) |
+| Clipboard | `⌘C` `⌘V` `⌘X` `⌘D`, `⌥⌘C` / `⌥⌘V` (copy / paste style) |
+| History | `⌘Z` `⇧⌘Z` `⌘Y` |
+| Selection | `⌘A`, `Delete`, `Esc`, arrows (`⇧` for 10 px) |
+| Arrange | `⌘]` `⌘[` (`⇧` for all the way), `⌘G` `⇧⌘G`, `⌥⇧L` (lock) |
 | View | `⌘+` `⌘-` `⌘0`, `PageUp` / `PageDown` |
-| File | `⌘S`, `⌘⏎` |
-| Tools | `T` text · `R` rectangle · `V` select |
-| Video | `Space` play/pause · `S` split · `J` `K` `L` transport · arrows step a frame |
+| File | `⌘S` save, `⌘⏎` add a page, `⌥⌘⏎` present |
+| Tools | `V` select · `T` text · `R` shape · `L` line · `D` draw · `S` sticky note |
+| Video | `Space` play/pause · `S` split · `J` `K` `L` transport · arrows step a frame (`⇧` a second) · `Home` |
 | Audio | Add a track from the **Audio** rail tab; it lands at the playhead |
 
 Also in the editor under **Help**.
@@ -164,16 +214,13 @@ since most render faults come from one element's own props.
 
 ## Not implemented
 
-Stated rather than stubbed silently — the panels that would host these say so on
-screen:
+Stated rather than stubbed silently:
 
-- third-party apps
+- accounts, cloud sync, real-time collaboration and comment threads
 - AI generation (needs a model provider)
-- real-time collaboration
-- comment threads
-- cloud sync
-- audio in exported files — PNG/JPG/SVG/PDF are still images, and rendering a
-  video file would need an encoder this build does not ship
+- libraries of stock photos, footage and music
+- third-party apps, scheduling posts, and ordering prints
+- opening PDF files as designs
 
 ## How the UX was mapped
 
@@ -240,13 +287,17 @@ taste — each package may import only the ones above it:
 ```
 packages/core      the editor's rules. No React, no DOM.
                    model/    types + factories; array order IS z-order
-                   lib/      geometry (rotation-aware transforms, snapping),
-                             timeline (trim/split/ripple/snap),
-                             audio (gain, scheduling, peaks, looping),
-                             curve (curved-text baselines), shapes, templates
-packages/render    design → SVG / PNG / JPG / PDF. Browser APIs, no framework.
-packages/api       DesignStore: the persistence boundary, with localStorage
-                   and HTTP implementations.
+                   lib/      scene (a page as a list of drawing instructions),
+                             layout and richtext (text), table, chart, ink,
+                             animate, geometry (rotation-aware transforms,
+                             snapping), timeline (trim/split/ripple/snap),
+                             audio (gain, scheduling, peaks, looping), curve,
+                             gradient, shapes, templates, and sanitize (makes
+                             a design from outside safe to open)
+packages/render    draws those instructions and writes every file format, on a
+                   pool of workers. Browser APIs, no framework.
+packages/api       DesignStore: the persistence boundary, with IndexedDB,
+                   localStorage and HTTP implementations.
 packages/tokens    the CSS custom properties every surface is built from.
 packages/ui        presentational React components. Knows nothing about the
                    document model or the store.
@@ -257,8 +308,8 @@ tooling/tsconfig   the shared TypeScript configs.
 Two rules keep that honest, and both are enforced by the typecheck:
 
 - **`core` is headless.** Nothing in it imports React or touches `document`,
-  which is why its ~90 behavioural assertions run under plain `node` with no
-  test framework and no DOM.
+  which is why its behavioural assertions run under plain `node` with no test
+  framework and no DOM.
 - **`ui` takes props, not state.** `ColorField` used to read the brand kit from
   the store; it now receives `brandColors` and the app supplies it. A component
   that reaches into global state cannot be reused or tested alone.
@@ -267,18 +318,41 @@ Packages are consumed as **TypeScript source** rather than built artefacts: Vite
 compiles them with the app, so there is no build step to keep in sync and a
 change in `core` hot-reloads in the editor.
 
+### Using every core
+
+A browser tab runs on one core unless it is told otherwise. Drawing pages for
+thumbnails and files, compressing them, encoding GIF frames and removing
+backgrounds all happen in Web Workers
+([`pool.ts`](packages/render/src/pool.ts)), so the page stays responsive while
+they run. The pool uses the machine's cores less two, up to six: every worker
+holds decoded pictures and a full-size canvas, and more of them cost memory
+faster than they save time. Workers are released after 20 idle seconds, and if
+the browser refuses or kills one, the work finishes on the page.
+
+Measured on an 8-core M2 (medians), by number of workers:
+
+| | 1 | 2 | 4 | 6 |
+| --- | ---: | ---: | ---: | ---: |
+| 20 pages to PNG | 2.6 s | 1.6 s | 1.2 s | 1.1 s |
+| 20 pages to PDF | 1.0 s | 0.5 s | 0.3 s | 0.3 s |
+| 6 pages to CMYK PDF | 10.0 s | 5.3 s | 4.1 s | 2.8 s |
+
+MP4 does not gain from more workers: the video encoder is the limit there, and
+it runs on the machine's own video hardware where there is some.
+
 ### Scripts
 
 ```bash
 npm run dev         # the editor
 npm run build       # every package, cached by turbo
-npm run test        # headless assertions: geometry, timeline, audio, curve, api
+npm run test        # headless assertions for core, render, api and the store
 npm run typecheck   # all six packages
 npm run check       # typecheck + test
 ```
 
 **Stack:** React 19 · Vite 8 (rolldown) · Tailwind v4 · zustand · motion ·
-lucide-react · jsPDF · Turborepo.
+lucide-react · Turborepo. Every file format is written by hand in
+`packages/render`; there is no PDF, zip, GIF, MP4 or PowerPoint dependency.
 
 ## Testing
 
@@ -291,7 +365,11 @@ directly, which keeps the dependency count down and the feedback immediate.
 | [`timeline.test.mjs`](packages/core/src/lib/timeline.test.mjs) | Split halves tile the original exactly at any speed; trims clamp to the source bounds and are reversible; snapping engages only inside the threshold and never against the clip itself; ripple delete closes the gap on its own track only. |
 | [`audio.test.mjs`](packages/core/src/lib/audio.test.mjs) | Fade curves hit their endpoints exactly and stay continuous where fade-in and fade-out overlap; a seek into a sped-up clip lands on the right source offset; peaks resample by maximum so a transient survives zooming out; looping tiles the target with no gaps and a faded seam. |
 | [`curve.test.mjs`](packages/core/src/lib/curve.test.mjs) | The curved-text baseline's arc length equals the element width at every curve amount, so glyphs never rescale as the slider moves; the ends stay level and centred; the large-arc flag flips exactly at the half circle, where the chord starts narrowing again while the sweep keeps growing; every coordinate is finite across the whole slider range. |
-| [`store.test.mjs`](packages/api/src/store.test.mjs) | Round-trip, newest-first ordering, a corrupt index not hiding the documents, and quota exhaustion surfacing as a typed error rather than a silent loss. |
+| [`scene.test.mjs`](packages/core/src/lib/scene.test.mjs) | Every element kind draws finite numbers; text effects reach the drawing instructions; a text box follows its style; charts, tables, photo grids, animation and ink; a design from outside cannot bring in unsafe links or broken values. |
+| [`templates.test.mjs`](packages/core/src/lib/templates.test.mjs), [`factory.test.mjs`](packages/core/src/model/factory.test.mjs) | Every template builds; a copied group or frame points at the copied members, not the originals. |
+| [`files.test.mjs`](packages/render/src/files.test.mjs) | Zip, GIF and MP4 files read back correctly with decoders written from the format descriptions; the background remover keeps the subject. |
+| [`editor.test.mjs`](apps/editor/src/store/editor.test.mjs) | One gesture is one undo step; a press that changed nothing is none; deleting, copying and aligning a group act on its members; locked elements stay. |
+| [`store.test.mjs`](packages/api/src/store.test.mjs) | Round-trip, newest-first ordering, a corrupt index not hiding the documents, quota exhaustion surfacing as a typed error rather than a silent loss, and moving designs from one store to another. |
 
 CI runs typecheck, tests, build and `npm audit --omit=dev --audit-level=high` on
 every push and pull request.

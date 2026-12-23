@@ -75,19 +75,30 @@ export function Menu({
 
 /** Standalone surface — also used for right-click context menus. */
 export function MenuSurface({
-  open, onClose, x, y, width, entries,
+  open, onClose, x, y, width, entries, beside,
 }: {
   open: boolean; onClose: () => void; x: number; y: number; width: number; entries: MenuEntry[];
+  /** left edge of the menu this one opened from: where to go when there is no room on the right */
+  beside?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [sub, setSub] = useState<{ at: number; x: number; y: number } | null>(null);
+  const [sub, setSub] = useState<{ at: number; x: number; y: number; beside: number } | null>(null);
+  const [top, setTop] = useState(y);
+  const left = Math.max(8, x + width + 8 <= window.innerWidth ? x : beside !== undefined ? beside - width - 4 : window.innerWidth - width - 8);
+
+  // Move up rather than shrink when the menu would run off the bottom. The
+  // height is read from the layout, which the opening scale does not affect.
+  useLayoutEffect(() => {
+    if (open && ref.current) setTop(Math.max(8, Math.min(y, window.innerHeight - ref.current.offsetHeight - 8)));
+  }, [open, y, entries.length]);
 
   useEffect(() => {
     if (!open) { setSub(null); return; }
     const down = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+      // a submenu is drawn elsewhere in the page but is still part of this menu
+      if (!(e.target as Element).closest?.('[role="menu"]')) onClose();
     };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
     // defer so the opening click does not immediately close it
     const t = setTimeout(() => document.addEventListener("mousedown", down), 0);
     document.addEventListener("keydown", esc);
@@ -96,8 +107,10 @@ export function MenuSurface({
 
   if (typeof document === "undefined") return null;
 
-  // keep on screen
-  const maxH = Math.min(window.innerHeight - y - 16, 760);
+  const openSub = (row: HTMLElement, at: number) => {
+    const r = row.getBoundingClientRect();
+    setSub({ at, x: r.right + 4, y: r.top - 6, beside: r.left });
+  };
 
   return createPortal(
     <AnimatePresence>
@@ -110,7 +123,7 @@ export function MenuSurface({
           exit={{ opacity: 0, y: -4, scale: 0.985 }}
           transition={{ duration: 0.12, ease: [0.2, 0, 0, 1] }}
           className="scrollbar-slim fixed z-[200] overflow-y-auto rounded-2xl bg-[var(--raised)] p-1.5 shadow-[var(--shadow-overlay)]"
-          style={{ left: x, top: y, width, maxHeight: maxH }}
+          style={{ left, top, width, maxHeight: Math.min(window.innerHeight - 16, 760) }}
         >
           {entries.map((e, i) => {
             if (e.kind === "sep") return <div key={i} className="my-1.5 h-px bg-[var(--border)]" />;
@@ -134,11 +147,17 @@ export function MenuSurface({
                 aria-checked={e.control ? !!e.selected : undefined}
                 disabled={e.disabled}
                 onMouseEnter={(ev) => {
-                  if (!e.submenu) return setSub(null);
-                  const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-                  setSub({ at: i, x: r.right + 4, y: r.top - 6 });
+                  if (e.submenu) openSub(ev.currentTarget, i);
+                  else setSub(null);
                 }}
-                onClick={() => { if (e.disabled) return; e.onSelect?.(); if (!e.submenu) onClose(); }}
+                aria-haspopup={e.submenu ? "menu" : undefined}
+                aria-expanded={e.submenu ? sub?.at === i : undefined}
+                onClick={(ev) => {
+                  e.onSelect?.();
+                  // pressed as well as pointed at: by touch and by keyboard
+                  if (e.submenu) openSub(ev.currentTarget, i);
+                  else onClose();
+                }}
                 className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition-colors disabled:opacity-40 ${
                   e.danger ? "text-danger hover:bg-danger-soft" : "text-fg hover:bg-[var(--hover-layer)]"
                 }`}
@@ -161,6 +180,7 @@ export function MenuSurface({
               onClose={onClose}
               x={sub.x}
               y={sub.y}
+              beside={sub.beside}
               width={240}
               entries={(entries[sub.at] as Extract<MenuEntry, { kind: "item" }>).submenu!}
             />

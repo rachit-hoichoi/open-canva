@@ -1,5 +1,6 @@
 import type { AudioAsset, Clip, ScheduledClip, Track } from "@open-canva/core";
-import { fadeEnvelope, peaksFromSamples, scheduleFrom } from "@open-canva/core";
+import { peaksFromSamples, scheduleFrom } from "@open-canva/core";
+import { playClip } from "@open-canva/render";
 
 /**
  * Web Audio playback for the timeline.
@@ -142,25 +143,7 @@ export class AudioEngine {
 
   /** Build and start one clip's nodes with its fade envelope pre-scheduled. */
   private voice(s: ScheduledClip, buffer: AudioBuffer) {
-    const ctx = this.context();
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.playbackRate.value = s.rate;
-
-    const gain = ctx.createGain();
-    const at = this.startedAt + s.when;
-
-    const env = fadeEnvelope(s);
-    gain.gain.setValueAtTime(env[0].gain, at);
-    for (let i = 1; i < env.length; i++) {
-      // The envelope is in timeline seconds; at 2x a clip's 1s fade passes in
-      // 0.5s of real time, so the ramp times divide by the rate.
-      gain.gain.linearRampToValueAtTime(env[i].gain, at + env[i].at / s.rate);
-    }
-
-    source.connect(gain).connect(this.master!);
-    source.start(at, s.offset, s.duration / s.rate);
-
+    const { source, gain } = playClip(this.context(), this.master!, s, buffer, this.startedAt);
     const voice: Voice = { source, gain };
     source.onended = () => {
       this.voices = this.voices.filter((v) => v !== voice);

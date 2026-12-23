@@ -1,19 +1,35 @@
 import { create } from "zustand";
-import type { AnyElement, AudioAsset, BrandKit, Clip, ColorGrade, DesignDoc, Page, Tool } from "@open-canva/core";
-import { cloneElements, expandGroups, makeDoc, makePage, sceneClip, uid, unionBox } from "@open-canva/core";
+import type { AnyElement, AudioAsset, BrandKit, Clip, ColorGrade, DesignDoc, FrameElement, ImageElement, Page, ShapeKind, SpanStyle, TextElement, Tool } from "@open-canva/core";
+import { STICKY_COLORS, cloneElements, expandGroups, makeDoc, makePage, sceneClip, styleRange, uid, unionBox } from "@open-canva/core";
 import { clipDuration } from "@open-canva/core";
 import { rippleDelete, splitClip, trimClip } from "@open-canva/core";
 import { audioDuration, clipUid, loopToFill, makeClip, makeTrack, projectDuration } from "@open-canva/core";
+import type { ExportFormat } from "@open-canva/render";
 
 /** Panels that the left rail can open, in observed order. */
 export type RailTab =
   | "templates" | "elements" | "text" | "brand" | "uploads" | "audio"
-  | "tools" | "projects" | "apps" | "magic";
+  | "tools" | "projects";
 
 /** Right-side overlay panels opened from the contextual toolbar. */
-export type SidePanel = null | "position" | "effects" | "animate" | "transparency" | "filters" | "adjust";
+export type SidePanel =
+  | null | "position" | "effects" | "animate" | "transparency" | "filters" | "adjust"
+  | "data" | "page";
 
-export interface Upload { id: string; name: string; src: string; w: number; h: number; kind: "image" | "video" }
+export type PenKind = "pen" | "marker" | "highlighter" | "eraser";
+export interface Pen { kind: PenKind; width: number; color: string }
+
+/** A font the user brought themselves. The file lives with the other assets. */
+export interface CustomFont { family: string; assetId: string }
+
+/** How a new line starts out when the Lines tool draws one. */
+export interface LineTool { type: "straight" | "elbow" | "curved"; arrow: boolean }
+
+export interface Upload {
+  id: string; name: string; src: string; w: number; h: number; kind: "image" | "video";
+  /** Footage only: its length in seconds, and a still to show before it plays. */
+  duration?: number; poster?: string;
+}
 
 interface Snapshot { doc: DesignDoc; pageIndex: number; selection: string[] }
 
@@ -39,8 +55,40 @@ interface EditorState {
   showGuides: boolean;
   dark: boolean;
 
+  /** looking, not touching: the canvas takes no edits */
+  viewing: boolean;
+  /** a slideshow is running, with or without the presenter's own view */
+  presenting: null | "show" | "presenter";
+  view: "editor" | "home";
+  /** the picture whose crop is being set */
+  cropId: string | null;
+  /** footage being played from the toolbar, on a page with no timeline */
+  previewVideoId: string | null;
+  /** bumped to play the page's animations once on the canvas */
+  previewMotion: number;
+  /** the preview is of the change to the next page, rather than of this page */
+  previewTransition: boolean;
+
+  // what the drawing tools draw
+  pen: Pen;
+  shapeTool: ShapeKind;
+  lineTool: LineTool;
+  stickyColor: string;
+
+  /** characters picked out inside the text box being edited */
+  textRange: { start: number; end: number } | null;
+  /** the table cell being worked on */
+  cell: { row: number; col: number } | null;
+
   uploads: Upload[];
+  /** the kit in use; always one of `brandKits` */
   brand: BrandKit;
+  brandKits: BrandKit[];
+  fonts: CustomFont[];
+  /** Folders on the home screen, and which one each design is in. */
+  folders: { names: string[]; of: Record<string, string> };
+  /** what was last added from the Elements panel, newest first */
+  recents: string[];
 
   /**
    * Decoded audio the document references.
@@ -64,6 +112,12 @@ interface EditorState {
    */
   dirty: boolean;
   saveError: string | null;
+  /** One line shown at the foot of the window until it is dismissed or replaced. */
+  notice: string | null;
+  /** The format the download dialog is open on. */
+  download: ExportFormat | null;
+  /** Whether the design's statistics are on show. */
+  insights: boolean;
 
   // timeline (video docs)
   /** playhead position in seconds */
@@ -96,8 +150,21 @@ interface EditorState {
   deletePage: (i: number) => void;
   movePage: (from: number, to: number) => void;
   setPageBackground: (c: string) => void;
+  updatePage: (i: number, patch: Partial<Page>, transient?: boolean) => void;
+  insertPages: (pages: Page[], at?: number) => void;
+  /** any change to the document that no narrower command covers */
+  edit: (fn: (doc: DesignDoc) => DesignDoc, transient?: boolean) => void;
 
   addElement: (el: AnyElement) => void;
+  /** several at once, exactly where they are, as one undo step */
+  addElements: (els: AnyElement[], select?: string[]) => void;
+  /** many elements as one change: a drag moves everything it holds together */
+  updateElements: (patches: Record<string, Partial<AnyElement>>, transient?: boolean) => void;
+  /** put a picture into a frame, or take it out again */
+  fillFrame: (frameId: string, image: ImageElement, transient?: boolean) => void;
+  emptyFrame: (frameId: string) => void;
+  /** style the characters picked out, or the whole of every selected text box */
+  styleText: (patch: SpanStyle, transient?: boolean) => void;
   updateElement: (id: string, patch: Partial<AnyElement>, transient?: boolean) => void;
   updateSelected: (patch: Partial<AnyElement>, transient?: boolean) => void;
   removeSelected: () => void;
@@ -134,6 +201,9 @@ interface EditorState {
 
   addUpload: (u: Upload) => void;
   setBrand: (b: Partial<BrandKit>) => void;
+  addBrandKit: (name: string) => void;
+  useBrandKit: (id: string) => void;
+  removeBrandKit: (id: string) => void;
 
   // ——— timeline ———
   clips: () => Clip[];
@@ -172,8 +242,14 @@ interface EditorState {
 
 const HISTORY_LIMIT = 80;
 
+/**
+ * An undo step keeps the document itself, not a copy. Every command below
+ * builds a new document out of the old one's unchanged parts, so what is held
+ * here cannot change underneath, and eighty steps cost what they changed
+ * rather than eighty whole designs.
+ */
 const snap = (s: EditorState): Snapshot => ({
-  doc: structuredClone(s.doc),
+  doc: s.doc,
   pageIndex: s.pageIndex,
   selection: [...s.selection],
 });
@@ -185,6 +261,24 @@ const liveSelection = (ids: string[], snapshot: Snapshot): string[] => {
   const present = new Set(page.elements.map((e) => e.id));
   return ids.filter((id) => present.has(id));
 };
+
+const DEFAULT_KIT: BrandKit = {
+  id: "brand",
+  name: "Brand kit",
+  colors: ["#6d4aff", "#111319", "#f5f5f7", "#12a150", "#e5484d"],
+  fonts: { heading: "Playfair Display", subheading: "Inter", body: "Inter" },
+  logos: [],
+};
+
+/** A picture held by a frame is drawn, picked and moved through that frame. */
+export const inFrame = (e: AnyElement) => e.kind === "image" && !!e.frameId;
+
+/** A page with some of its elements replaced; the rest are the same objects. */
+const patchPage = (doc: DesignDoc, index: number, fn: (p: Page) => Page): DesignDoc => ({
+  ...doc,
+  pages: doc.pages.map((p, i) => (i === index ? fn(p) : p)),
+  updatedAt: Date.now(),
+});
 
 export const useEditor = create<EditorState>((set, get) => ({
   doc: makeDoc("presentation"),
@@ -205,17 +299,36 @@ export const useEditor = create<EditorState>((set, get) => ({
   showGuides: true,
   dark: false,
 
+  viewing: false,
+  presenting: null,
+  view: "editor",
+  cropId: null,
+  previewVideoId: null,
+  previewMotion: 0,
+  previewTransition: false,
+
+  pen: { kind: "pen", width: 6, color: "#111319" },
+  shapeTool: "rect",
+  lineTool: { type: "straight", arrow: false },
+  stickyColor: STICKY_COLORS[0],
+
+  textRange: null,
+  cell: null,
+
   uploads: [],
-  brand: {
-    colors: ["#6d4aff", "#111319", "#f5f5f7", "#12a150", "#e5484d"],
-    fonts: { heading: "Playfair Display", subheading: "Inter", body: "Inter" },
-    logos: [],
-  },
+  brand: DEFAULT_KIT,
+  brandKits: [DEFAULT_KIT],
+  fonts: [],
+  folders: { names: [], of: {} },
+  recents: [],
 
   audioAssets: [],
   masterVolume: 1,
   dirty: false,
   saveError: null,
+  notice: null,
+  download: null,
+  insights: false,
 
   playhead: 0,
   playing: false,
@@ -235,16 +348,19 @@ export const useEditor = create<EditorState>((set, get) => ({
     return s.page().elements.filter((e) => ids.has(e.id));
   },
 
-  /** Push the current doc onto the undo stack. Call BEFORE mutating. */
   /**
-   * Push an undo entry. Every mutation that is worth undoing passes through
+   * Push an undo entry, BEFORE mutating. Every mutation that is worth undoing passes through
    * here, which makes it the one honest place to mark the document dirty —
    * the save badge would otherwise only ever notice title edits.
+   *
+   * A slider pressed and let go commits without changing anything. The next
+   * commit replaces such an entry, and undo steps over it.
    */
   commit: () => {
     const s = get();
+    const past = s.past.at(-1)?.doc === s.doc ? s.past.slice(0, -1) : s.past;
     set({
-      past: [...s.past, snap(s)].slice(-HISTORY_LIMIT),
+      past: [...past, snap(s)].slice(-HISTORY_LIMIT),
       future: [],
       dirty: true,
     });
@@ -252,8 +368,10 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   undo: () => {
     const s = get();
-    const prev = s.past[s.past.length - 1];
-    if (!prev) return;
+    let at = s.past.length - 1;
+    while (at >= 0 && s.past[at].doc === s.doc) at--;
+    const prev = s.past[at];
+    if (!prev) { set({ past: [] }); return; }
     // Canva keeps the element selected across an undo of a property change, so
     // restore the snapshot's own selection and fall back to whatever of the
     // current selection survives.
@@ -261,7 +379,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     set({
       doc: prev.doc,
       pageIndex: Math.min(prev.pageIndex, prev.doc.pages.length - 1),
-      past: s.past.slice(0, -1),
+      past: s.past.slice(0, at),
       future: [snap(s), ...s.future].slice(0, HISTORY_LIMIT),
       selection: sel.length ? sel : liveSelection(s.selection, prev),
       editingTextId: null,
@@ -303,11 +421,17 @@ export const useEditor = create<EditorState>((set, get) => ({
         ? { pages: pages.map((p) => (Array.isArray(p.elements) ? p : { ...p, elements: [] })) }
         : {}),
     };
-    set({ doc, pageIndex: 0, selection: [], past: [], future: [] });
+    set({
+      doc, pageIndex: 0, selection: [], past: [], future: [],
+      // whatever was open on the last design's elements
+      editingTextId: null, textRange: null, cell: null, cropId: null, sidePanel: null,
+      playing: false, playhead: 0,
+    });
   },
 
   newDoc: (presetKey) => {
-    set({ doc: makeDoc(presetKey), pageIndex: 0, selection: [], past: [], future: [], fitRequested: Date.now() });
+    get().setDoc(makeDoc(presetKey));
+    get().requestFit();
   },
 
   setTitle: (t) => set((s) => ({ doc: { ...s.doc, title: t, updatedAt: Date.now() } })),
@@ -368,6 +492,119 @@ export const useEditor = create<EditorState>((set, get) => ({
     s.commit();
     const pages = s.doc.pages.map((p, i) => (i === s.pageIndex ? { ...p, background: c } : p));
     set({ doc: { ...s.doc, pages, updatedAt: Date.now() } });
+  },
+
+  updatePage: (i, patch, transient = false) => {
+    const s = get();
+    if (!transient) s.commit();
+    set({ doc: patchPage(s.doc, i, (p) => ({ ...p, ...patch })) });
+  },
+
+  insertPages: (fresh, at) => {
+    const s = get();
+    if (!fresh.length) return;
+    s.commit();
+    const i = at ?? s.pageIndex + 1;
+    const pages = [...s.doc.pages];
+    pages.splice(i, 0, ...fresh);
+    set({ doc: { ...s.doc, pages, updatedAt: Date.now() }, pageIndex: i, selection: [], editingTextId: null });
+    get().syncSceneClips();
+  },
+
+  edit: (fn, transient = false) => {
+    const s = get();
+    if (!transient) s.commit();
+    set({ doc: { ...fn(s.doc), updatedAt: Date.now() } });
+  },
+
+  addElements: (els, select) => {
+    const s = get();
+    if (!els.length) return;
+    s.commit();
+    set({
+      doc: patchPage(s.doc, s.pageIndex, (p) => ({ ...p, elements: [...p.elements, ...els] })),
+      selection: select ?? els.map((e) => e.id),
+      editingTextId: null,
+    });
+  },
+
+  updateElements: (patches, transient = false) => {
+    const s = get();
+    if (!transient) s.commit();
+    set({
+      doc: patchPage(s.doc, s.pageIndex, (p) => ({
+        ...p,
+        elements: p.elements.map((e) => (patches[e.id] ? ({ ...e, ...patches[e.id] } as AnyElement) : e)),
+      })),
+    });
+  },
+
+  fillFrame: (frameId, image, transient = false) => {
+    const s = get();
+    const frame = s.page().elements.find((e): e is FrameElement => e.id === frameId && e.kind === "frame");
+    if (!frame) return;
+    if (!transient) s.commit();
+    const old = frame.childId;
+    const child: ImageElement = {
+      ...image, x: frame.x, y: frame.y, w: frame.w, h: frame.h, rotation: 0,
+      fit: "cover", crop: undefined, cornerRadius: 0, frameId, opacity: 1,
+    };
+    set({
+      doc: patchPage(s.doc, s.pageIndex, (p) => ({
+        ...p,
+        elements: [
+          ...p.elements
+            .filter((e) => e.id !== old && e.id !== child.id)
+            .map((e) => (e.id === frameId ? ({ ...e, childId: child.id } as AnyElement) : e)),
+          child,
+        ],
+      })),
+      selection: [frameId],
+    });
+  },
+
+  emptyFrame: (frameId) => {
+    const s = get();
+    const frame = s.page().elements.find((e): e is FrameElement => e.id === frameId && e.kind === "frame");
+    if (!frame?.childId) return;
+    s.commit();
+    const out = frame.childId;
+    set({
+      doc: patchPage(s.doc, s.pageIndex, (p) => ({
+        ...p,
+        elements: p.elements.map((e) =>
+          e.id === frameId ? ({ ...e, childId: undefined } as AnyElement)
+          : e.id === out ? ({ ...e, frameId: undefined, x: frame.x + 24, y: frame.y + 24, w: frame.w, h: frame.h } as AnyElement)
+          : e),
+      })),
+      selection: [out],
+    });
+  },
+
+  styleText: (patch, transient = false) => {
+    const s = get();
+    const ids = new Set(expandGroups(s.selection, s.page().elements));
+    const range = s.editingTextId && s.textRange && s.textRange.end > s.textRange.start ? s.textRange : null;
+    if (!ids.size) return;
+    if (!transient) s.commit();
+    set({
+      doc: patchPage(s.doc, s.pageIndex, (p) => ({
+        ...p,
+        elements: p.elements.map((e) => {
+          if (!ids.has(e.id) || e.kind !== "text") return e;
+          if (range && e.id === s.editingTextId) {
+            return { ...e, spans: styleRange(e.spans, e.text.length, range.start, range.end, patch) };
+          }
+          // The whole box: a style set on it replaces the same one on any part.
+          const { link, ...box } = patch;
+          const cleared = Object.fromEntries(Object.keys(box).map((k) => [k, undefined])) as SpanStyle;
+          return {
+            ...e, ...box, ...("link" in patch ? { link } : {}),
+            spans: e.spans?.length ? styleRange(e.spans, e.text.length, 0, e.text.length, cleared) : e.spans,
+          } as TextElement;
+        }),
+      })),
+    });
   },
 
   addElement: (el) => {
@@ -436,6 +673,8 @@ export const useEditor = create<EditorState>((set, get) => ({
     const unlocked = (id: string) => !els.find((e) => e.id === id)?.locked;
     const ids = new Set(expandGroups(s.selection.filter(unlocked), els).filter(unlocked));
     if (!ids.size) return;
+    // a frame takes the picture inside it along
+    for (const e of els) if (ids.has(e.id) && e.kind === "frame" && e.childId) ids.add(e.childId);
     s.commit();
     const pages = s.doc.pages.map((p, i) =>
       i === s.pageIndex ? { ...p, elements: p.elements.filter((e) => !ids.has(e.id)) } : p,
@@ -449,6 +688,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     s.commit();
     // copy group members too, and point the group copy at the member copies
     const ids = new Set(expandGroups(s.selection, s.page().elements));
+    for (const e of s.page().elements) if (ids.has(e.id) && e.kind === "frame" && e.childId) ids.add(e.childId);
     const sel = new Set(s.selection);
     const originals = s.page().elements.filter((e) => ids.has(e.id));
     const copies = cloneElements(originals, 16, 16);
@@ -459,14 +699,18 @@ export const useEditor = create<EditorState>((set, get) => ({
     });
   },
 
-  select: (ids) => set({ selection: ids, editingTextId: null }),
-  selectAll: () => set((s) => ({ selection: s.page().elements.filter((e) => !e.locked).map((e) => e.id) })),
+  select: (ids) => set((s) => ({
+    selection: ids, editingTextId: null, textRange: null,
+    cell: ids.length === 1 && ids[0] === s.selection[0] ? s.cell : null,
+    cropId: ids.length === 1 && ids[0] === s.cropId ? s.cropId : null,
+  })),
+  selectAll: () => set((s) => ({ selection: s.page().elements.filter((e) => !e.locked && !inFrame(e)).map((e) => e.id) })),
   toggleSelect: (id) =>
     set((s) => ({
       selection: s.selection.includes(id) ? s.selection.filter((x) => x !== id) : [...s.selection, id],
     })),
-  clearSelection: () => set({ selection: [], editingTextId: null, sidePanel: null }),
-  setEditingText: (id) => set({ editingTextId: id }),
+  clearSelection: () => set({ selection: [], editingTextId: null, textRange: null, cell: null, cropId: null, sidePanel: null }),
+  setEditingText: (id) => set({ editingTextId: id, textRange: null }),
 
   bringForward: () => reorder(get, set, "forward"),
   sendBackward: () => reorder(get, set, "backward"),
@@ -548,7 +792,7 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   setRail: (t) => set((s) => ({ rail: s.rail === t ? null : t })),
   setSidePanel: (p) => set((s) => ({ sidePanel: s.sidePanel === p ? null : p })),
-  setTool: (t) => set({ tool: t }),
+  setTool: (t) => set(t === "select" ? { tool: t } : { tool: t, selection: [], editingTextId: null, cropId: null, cell: null }),
   toggleDark: () => set((s) => {
     const d = !s.dark;
     document.documentElement.classList.toggle("dark", d);
@@ -557,7 +801,20 @@ export const useEditor = create<EditorState>((set, get) => ({
   set: (patch) => set(patch as never),
 
   addUpload: (u) => set((s) => ({ uploads: [u, ...s.uploads] })),
-  setBrand: (b) => set((s) => ({ brand: { ...s.brand, ...b } })),
+  setBrand: (b) => set((s) => {
+    const brand = { ...s.brand, ...b };
+    return { brand, brandKits: s.brandKits.map((k) => (k.id === brand.id ? brand : k)) };
+  }),
+  addBrandKit: (name) => set((s) => {
+    const kit: BrandKit = { ...DEFAULT_KIT, id: uid("b"), name, colors: ["#111319", "#ffffff"], logos: [] };
+    return { brand: kit, brandKits: [...s.brandKits, kit] };
+  }),
+  useBrandKit: (id) => set((s) => ({ brand: s.brandKits.find((k) => k.id === id) ?? s.brand })),
+  removeBrandKit: (id) => set((s) => {
+    if (s.brandKits.length < 2) return {};
+    const brandKits = s.brandKits.filter((k) => k.id !== id);
+    return { brandKits, brand: s.brand.id === id ? brandKits[0] : s.brand };
+  }),
 
   // ───────────────────────── timeline ─────────────────────────
 

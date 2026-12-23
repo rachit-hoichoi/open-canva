@@ -4,10 +4,13 @@ import {
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, Link2, Link2Off,
 } from "lucide-react";
 import { useEditor } from "@/store/editor";
-import { useSelectedElements } from "@/store/hooks";
-import type { ImageElement, TextElement } from "@open-canva/core";
-import { NEUTRAL_GRADE, clipDuration, formatTime } from "@open-canva/core";
+import { useCurrentPage, useSelectedElements } from "@/store/hooks";
+import type { AnyElement, ImageElement, TextEffect, TextElement } from "@open-canva/core";
+import { NEUTRAL_FILTERS, NEUTRAL_GRADE, TEXT_EFFECTS, clipDuration, filterCss, formatTime } from "@open-canva/core";
 import { ColorField } from "@/ui/ColorField";
+import { Slider as Base, softButton } from "@/ui/controls";
+import { DataPanel } from "./DataPanel";
+import { PagePanel } from "./PagePanel";
 
 /** Right-hand overlay opened from the contextual toolbar. */
 export function SidePanels() {
@@ -15,9 +18,13 @@ export function SidePanels() {
   const setPanel = useEditor((s) => s.setSidePanel);
   const video = useEditor((s) => s.doc.video);
   const clipKind = useEditor((s) => s.selectedClip()?.kind);
-  if (!panel) return null;
+  const viewing = useEditor((s) => s.viewing);
+  const kind = useSelectedElements()[0]?.kind;
+  if (!panel || viewing) return null;
 
   const title =
+    panel === "data" ? (kind === "chart" ? "Chart data" : "Table data") :
+    panel === "page" ? "Page" :
     panel === "position" ? "Position" :
     panel === "effects" ? "Effects" :
     panel === "animate" ? "Animate" :
@@ -28,7 +35,7 @@ export function SidePanels() {
     /* Floats over the stage, but must never run under the timeline or the page
        strip, so its height is bounded by whichever of those is mounted. */
     <aside
-      className="absolute right-3 top-14 z-20 flex w-[320px] flex-col rounded-2xl bg-[var(--raised)] shadow-[var(--shadow-overlay)]"
+      className={`absolute right-3 top-14 z-20 flex max-w-[calc(100%-1.5rem)] flex-col rounded-2xl bg-[var(--raised)] shadow-[var(--shadow-overlay)] ${panel === "data" ? "w-[400px]" : "w-[320px]"}`}
       style={{ maxHeight: `calc(100% - 3.5rem - ${video ? 232 : 96}px - 12px)` }}
     >
       <header className="flex items-center justify-between px-4 py-3">
@@ -48,6 +55,8 @@ export function SidePanels() {
         {panel === "transparency" && <TransparencyPanel />}
         {panel === "filters" && <FiltersPanel />}
         {panel === "adjust" && <ClipAdjustPanel />}
+        {panel === "data" && <DataPanel />}
+        {panel === "page" && <PagePanel />}
       </div>
     </aside>
   );
@@ -141,41 +150,29 @@ function Num({
   );
 }
 
-/** Text effects, named after the observed Canva set. */
-const EFFECTS = [
+/** Text effects, named after the observed Canva set. `look` is a likeness for the tile, in the tile's own ink. */
+const EFFECTS: { id: TextEffect["type"]; label: string; look?: React.CSSProperties }[] = [
   { id: "none", label: "None" },
-  { id: "shadow", label: "Drop" },
-  { id: "lift", label: "Lift" },
-  { id: "hollow", label: "Hollow" },
-  { id: "splice", label: "Splice" },
-  { id: "outline", label: "Outline" },
-  { id: "echo", label: "Echo" },
-  { id: "glitch", label: "Glitch" },
-  { id: "neon", label: "Neon" },
-  { id: "background", label: "Background" },
-] as const;
+  { id: "shadow", label: "Drop", look: { textShadow: "2px 2px 2px rgba(127,127,127,.75)" } },
+  { id: "lift", label: "Lift", look: { textShadow: "0 3px 6px rgba(127,127,127,.95)" } },
+  { id: "hollow", label: "Hollow", look: { WebkitTextStroke: "1px currentColor", WebkitTextFillColor: "transparent" } },
+  { id: "splice", label: "Splice", look: { WebkitTextStroke: "1px currentColor", WebkitTextFillColor: "transparent", textShadow: "2px 2px 0 var(--brand)" } },
+  { id: "outline", label: "Outline", look: { WebkitTextStroke: "3px var(--brand)", paintOrder: "stroke fill" } },
+  { id: "echo", label: "Echo", look: { textShadow: "2px 2px 0 color-mix(in srgb, var(--brand) 55%, transparent), 4px 4px 0 color-mix(in srgb, var(--brand) 28%, transparent)" } },
+  { id: "glitch", label: "Glitch", look: { textShadow: "-1.5px 0 0 #00c8d7, 1.5px 0 0 #ff2d6f" } },
+  { id: "neon", label: "Neon", look: { color: "var(--brand)", textShadow: "0 0 5px var(--brand), 0 0 11px var(--brand)" } },
+  { id: "background", label: "Background", look: { background: "var(--brand)", color: "#fff", borderRadius: 4, padding: "0 5px" } },
+];
 
 function EffectsPanel() {
-  const sel = useSelectedElements();
-  const up = useEditor((s) => s.updateSelected);
-  const one = sel[0] as TextElement | undefined;
-  if (!one || one.kind !== "text") return <Empty>Select a text element to add effects.</Empty>;
+  const texts = useSelectedElements().filter((e): e is TextElement => e.kind === "text");
+  const one = texts[0];
+  if (!one) return <Empty>Select a text element to add effects.</Empty>;
 
-  const set = (id: (typeof EFFECTS)[number]["id"]) => {
-    const presets: Record<string, TextElement["effect"]> = {
-      none: { type: "none" },
-      shadow: { type: "shadow", offset: 50, direction: 45, blur: 6, color: "#000000", transparency: 60 },
-      lift: { type: "lift", intensity: 50 },
-      hollow: { type: "hollow", thickness: 50 },
-      splice: { type: "splice", thickness: 50, offset: 50, direction: 45, color: "#6d4aff" },
-      outline: { type: "outline", thickness: 50, color: "#6d4aff" },
-      echo: { type: "echo", offset: 50, direction: 45, color: "#6d4aff" },
-      glitch: { type: "glitch", offset: 50, direction: 0 },
-      neon: { type: "neon", intensity: 60 },
-      background: { type: "background", roundness: 12, spread: 12, color: "#6d4aff", transparency: 0 },
-    };
-    up({ effect: presets[id] } as Partial<TextElement>);
-  };
+  // only the text: a shape selected with it has no such setting
+  const up = (patch: Partial<TextElement>, live = true) =>
+    useEditor.getState().updateElements(Object.fromEntries(texts.map((t) => [t.id, patch as Partial<AnyElement>])), live);
+  const set = (id: TextEffect["type"]) => up({ effect: TEXT_EFFECTS[id] }, false);
 
   const e = one.effect;
 
@@ -186,42 +183,51 @@ function EffectsPanel() {
           <button
             key={x.id}
             onClick={() => set(x.id)}
-            aria-pressed={e.type === x.id || (x.id === "none" && e.type === "none")}
+            aria-pressed={e.type === x.id}
             className={`flex aspect-[4/3] flex-col items-center justify-center rounded-xl border text-[12px] font-medium transition-colors ${
               e.type === x.id ? "border-[var(--brand)] bg-brand-soft text-brand-text" : "border-[var(--border)] text-fg hover:bg-[var(--hover-layer)]"
             }`}
           >
-            <span className="text-[17px] font-bold">Ag</span>
+            <span className="mb-0.5 text-[17px] font-bold leading-6" style={x.look} aria-hidden>Ag</span>
             {x.label}
           </button>
         ))}
       </div>
 
       {"offset" in e && (
-        <Slider label="Offset" value={e.offset} onChange={(v) => up({ effect: { ...e, offset: v } } as Partial<TextElement>)} />
+        <Slider label="Offset" value={e.offset} onChange={(v) => up({ effect: { ...e, offset: v } })} />
       )}
       {"direction" in e && (
-        <Slider label="Direction" max={360} value={e.direction} onChange={(v) => up({ effect: { ...e, direction: v } } as Partial<TextElement>)} />
+        <Slider label="Direction" max={360} value={e.direction} onChange={(v) => up({ effect: { ...e, direction: v } })} />
       )}
       {"blur" in e && (
-        <Slider label="Blur" max={40} value={e.blur} onChange={(v) => up({ effect: { ...e, blur: v } } as Partial<TextElement>)} />
+        <Slider label="Blur" max={40} value={e.blur} onChange={(v) => up({ effect: { ...e, blur: v } })} />
       )}
       {"thickness" in e && (
-        <Slider label="Thickness" value={e.thickness} onChange={(v) => up({ effect: { ...e, thickness: v } } as Partial<TextElement>)} />
+        <Slider label="Thickness" value={e.thickness} onChange={(v) => up({ effect: { ...e, thickness: v } })} />
       )}
       {"intensity" in e && (
-        <Slider label="Intensity" value={e.intensity} onChange={(v) => up({ effect: { ...e, intensity: v } } as Partial<TextElement>)} />
+        <Slider label="Intensity" value={e.intensity} onChange={(v) => up({ effect: { ...e, intensity: v } })} />
+      )}
+      {"roundness" in e && (
+        <Slider label="Roundness" value={e.roundness} onChange={(v) => up({ effect: { ...e, roundness: v } })} />
+      )}
+      {"spread" in e && (
+        <Slider label="Spread" value={e.spread} onChange={(v) => up({ effect: { ...e, spread: v } })} />
+      )}
+      {"transparency" in e && (
+        <Slider label="Effect transparency" value={e.transparency} onChange={(v) => up({ effect: { ...e, transparency: v } })} />
       )}
       {"color" in e && (
         <div className="flex items-center justify-between rounded-xl border border-[var(--border)] px-3 py-2">
           <span className="text-[13px] text-fg">Effect colour</span>
-          <ColorField value={e.color} onChange={(c) => up({ effect: { ...e, color: c } } as Partial<TextElement>)} label="Effect colour" />
+          <ColorField value={e.color} onChange={(c, live) => up({ effect: { ...e, color: c } }, live)} label="Effect colour" />
         </div>
       )}
 
       <div className="border-t border-[var(--border)] pt-3">
         <Slider label="Curve" min={-100} max={100} value={one.curve}
-                onChange={(v) => up({ curve: v } as Partial<TextElement>)} />
+                onChange={(v) => up({ curve: v })} />
       </div>
     </div>
   );
@@ -234,37 +240,61 @@ const ANIMATIONS = {
   "Add-on": ["Rotate", "Flicker", "Pulse", "Wiggle"],
 };
 
+const WHEN = [["enter", "On enter"], ["exit", "On exit"], ["both", "Both"]] as const;
+
+/** With nothing selected, everything on the page is animated together. */
 function AnimatePanel() {
   const sel = useSelectedElements();
-  const up = useEditor((s) => s.updateSelected);
-  const one = sel[0];
-  if (!one) return <Empty>Select something to animate it.</Empty>;
+  const page = useCurrentPage();
+  const targets = (sel.length ? sel : page.elements).filter((e) => !(e.kind === "image" && e.frameId));
+  const one = targets[0];
+  if (!one) return <Empty>Add something to the page to animate it.</Empty>;
+
+  const s = useEditor.getState();
+  const play = () => useEditor.setState((x) => ({ previewTransition: false, previewMotion: x.previewMotion + 1 }));
+  const up = (patch: Partial<AnyElement>) => {
+    if (sel.length) s.updateSelected(patch);
+    else s.updateElements(Object.fromEntries(targets.map((t) => [t.id, patch])));
+  };
+  const tile = (on: boolean) => `rounded-xl border text-[12px] font-medium transition-colors ${
+    on ? "border-[var(--brand)] bg-brand-soft text-brand-text" : "border-[var(--border)] text-fg hover:bg-[var(--hover-layer)]"
+  }`;
 
   return (
     <div className="space-y-4">
       <p className="text-[12px] text-fg-subtle">
-        Animations are stored on the element and replay in Present mode.
+        {sel.length ? "Plays when you present, and in GIF and video downloads." : "Nothing is selected, so this animates the whole page."}
       </p>
       {Object.entries(ANIMATIONS).map(([group, items]) => (
         <section key={group}>
           <h3 className="mb-2 text-[12px] font-semibold text-fg-muted">{group}</h3>
           <div className="grid grid-cols-3 gap-2">
-            {items.map((a) => (
-              <button
-                key={a}
-                onClick={() => up({ animation: one.animation === a ? undefined : a })}
-                className={`aspect-[4/3] rounded-xl border text-[12px] font-medium transition-colors ${
-                  one.animation === a
-                    ? "border-[var(--brand)] bg-brand-soft text-brand-text"
-                    : "border-[var(--border)] text-fg hover:bg-[var(--hover-layer)]"
-                }`}
-              >
-                {a}
-              </button>
-            ))}
+            {items.map((a) => {
+              const on = one.animation === a;
+              return (
+                <button key={a} aria-pressed={on} className={`h-11 ${tile(on)}`} onClick={() => { up({ animation: on ? undefined : a }); if (!on) play(); }}>
+                  {a}
+                </button>
+              );
+            })}
           </div>
         </section>
       ))}
+      {one.animation && (
+        <>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="When it plays">
+            {WHEN.map(([id, label]) => (
+              <button key={id} aria-pressed={(one.animateOn ?? "enter") === id} className={`h-9 ${tile((one.animateOn ?? "enter") === id)}`} onClick={() => up({ animateOn: id })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button className={softButton} onClick={play}>Play</button>
+            <button className={softButton} onClick={() => up({ animation: undefined, animateOn: undefined })}>Remove</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -278,22 +308,49 @@ function TransparencyPanel() {
     <Slider
       label="Transparency"
       value={Math.round((1 - one.opacity) * 100)}
-      onChange={(v) => up({ opacity: 1 - v / 100 })}
+      onChange={(v) => up({ opacity: 1 - v / 100 }, true)}
     />
   );
 }
 
+/** Ready-made looks: a starting point the sliders can then move away from. */
+const LOOKS: Record<string, Partial<ImageElement["filters"]>> = {
+  None: {},
+  Fresh: { brightness: 106, saturate: 125 },
+  Vivid: { contrast: 115, saturate: 150 },
+  Warm: { sepia: 28, saturate: 125, brightness: 104 },
+  Cool: { hueRotate: 12, saturate: 90, brightness: 104 },
+  Film: { contrast: 88, sepia: 18, brightness: 108, saturate: 85 },
+  Drama: { contrast: 140, brightness: 92, saturate: 85 },
+  Mono: { grayscale: 100, contrast: 108 },
+};
+
 function FiltersPanel() {
-  const sel = useSelectedElements();
-  const up = useEditor((s) => s.updateSelected);
-  const one = sel[0] as ImageElement | undefined;
-  if (!one || one.kind !== "image") return <Empty>Select an image to adjust it.</Empty>;
+  const sel = useSelectedElements()[0];
+  // a filled frame is adjusted through the photo inside it
+  const inside = useEditor((s) => (sel?.kind === "frame" && sel.childId ? s.page().elements.find((e) => e.id === sel.childId) : undefined));
+  const one = inside ?? sel;
+  if (!one || (one.kind !== "image" && one.kind !== "video")) return <Empty>Select a photo or a video to adjust it.</Empty>;
   const f = one.filters;
-  const setF = (patch: Partial<ImageElement["filters"]>) =>
-    up({ filters: { ...f, ...patch } } as Partial<ImageElement>, true);
+  const put = (filters: ImageElement["filters"], live: boolean) => useEditor.getState().updateElement(one.id, { filters } as Partial<AnyElement>, live);
+  const setF = (patch: Partial<ImageElement["filters"]>) => put({ ...f, ...patch }, true);
 
   return (
     <div className="space-y-3">
+      <div className="grid grid-cols-4 gap-2">
+        {Object.entries(LOOKS).map(([name, look]) => {
+          const full = { ...NEUTRAL_FILTERS, ...look }, on = JSON.stringify(full) === JSON.stringify({ ...NEUTRAL_FILTERS, ...f });
+          return (
+            <button key={name} aria-pressed={on} onClick={() => put(full, false)} className="text-[11px] font-medium text-fg">
+              <span
+                className={`mb-1 block aspect-square rounded-lg border ${on ? "border-[var(--brand)] ring-2 ring-[var(--brand)]" : "border-[var(--border)]"}`}
+                style={{ background: "linear-gradient(160deg,#7cc4f0 0 45%,#f2c79b 45% 62%,#5a8f5c 62%)", filter: filterCss(full) }}
+              />
+              {name}
+            </button>
+          );
+        })}
+      </div>
       <Slider label="Brightness" max={200} value={f.brightness} onChange={(v) => setF({ brightness: v })} />
       <Slider label="Contrast" max={200} value={f.contrast} onChange={(v) => setF({ contrast: v })} />
       <Slider label="Saturation" max={200} value={f.saturate} onChange={(v) => setF({ saturate: v })} />
@@ -302,9 +359,7 @@ function FiltersPanel() {
       <Slider label="Sepia" value={f.sepia} onChange={(v) => setF({ sepia: v })} />
       <Slider label="Hue" max={360} value={f.hueRotate} onChange={(v) => setF({ hueRotate: v })} />
       <button
-        onClick={() =>
-          up({ filters: { brightness: 100, contrast: 100, saturate: 100, blur: 0, grayscale: 0, sepia: 0, hueRotate: 0 } } as Partial<ImageElement>)
-        }
+        onClick={() => put(NEUTRAL_FILTERS, false)}
         className="h-10 w-full rounded-xl border border-[var(--border)] text-[13px] font-medium text-fg hover:bg-[var(--hover-layer)]"
       >
         Reset
@@ -480,21 +535,7 @@ function Slider({
   /** how the readout is written; defaults to a rounded integer */
   format?: (v: number) => string;
 }) {
-  return (
-    <label className="block">
-      <span className="mb-1 flex items-center justify-between text-[12px] text-fg-muted">
-        {label}
-        <span className="tabular-nums text-fg">{format ? format(value) : Math.round(value)}</span>
-      </span>
-      <input
-        type="range" min={min} max={max} step={step} value={value}
-        aria-label={label}
-        onChange={(e) => onChange(Number(e.target.value))}
-        onPointerDown={() => useEditor.getState().commit()}
-        className="h-1 w-full cursor-pointer appearance-none rounded-full bg-[var(--track)] accent-[var(--brand)]"
-      />
-    </label>
-  );
+  return <Base {...{ label, value, onChange, min, max, step }} display={format ? format(value) : String(Math.round(value))} />;
 }
 
 const Empty = ({ children }: { children: React.ReactNode }) => (

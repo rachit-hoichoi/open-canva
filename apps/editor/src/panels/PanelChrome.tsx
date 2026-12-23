@@ -1,4 +1,4 @@
-import { ArrowLeft, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Search } from "lucide-react";
 
 /** Shared panel header: optional back arrow + title, matching the drilldown
  *  pattern seen in Elements → Shapes. */
@@ -19,10 +19,10 @@ export function PanelHeader({ title, onBack }: { title: string; onBack?: () => v
   );
 }
 
-/** Panel search field; `filter` adds the sliders button seen in Templates. */
+/** Panel search field. */
 export function PanelSearch({
-  value, onChange, placeholder, filter,
-}: { value: string; onChange: (v: string) => void; placeholder: string; filter?: boolean }) {
+  value, onChange, placeholder,
+}: { value: string; onChange: (v: string) => void; placeholder: string }) {
   return (
     <div className="px-4 pb-3 pt-1">
       <label className="flex h-11 items-center gap-2 rounded-xl bg-[var(--subtle)] px-3">
@@ -34,11 +34,6 @@ export function PanelSearch({
           aria-label={placeholder}
           className="w-full bg-transparent text-sm text-fg outline-none placeholder:text-fg-subtle"
         />
-        {filter && (
-          <button className="grid size-7 shrink-0 place-items-center rounded-lg text-fg-muted hover:bg-[var(--hover-layer)] [&_svg]:size-4" aria-label="Show filters">
-            <SlidersHorizontal />
-          </button>
-        )}
       </label>
     </div>
   );

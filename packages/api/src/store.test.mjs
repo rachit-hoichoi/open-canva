@@ -151,4 +151,31 @@ const load = async () => {
   );
 }
 
+/* ------------------------------------------------- moving to a new store */
+{
+  const { StoreError, moveDesigns } = await import("./index.ts");
+  const memory = (docs = []) => {
+    const m = new Map(docs.map((d) => [d.id, d]));
+    return {
+      m,
+      list: async () => [...m.values()].map(({ id, updatedAt }) => ({ id, updatedAt })),
+      load: async (id) => { if (m.get(id)?.broken) throw new StoreError("unreadable"); return m.get(id) ?? null; },
+      save: async (d) => { m.set(d.id, d); },
+      remove: async (id) => { m.delete(id); },
+    };
+  };
+  const old = memory([{ id: "a", updatedAt: 5 }, { id: "b", updatedAt: 1 }, { id: "c", updatedAt: 1, broken: true }]);
+  const now = memory([{ id: "b", updatedAt: 9 }]);
+  assert.equal(await moveDesigns(old, now), 1);
+  assert.equal(now.m.get("a").updatedAt, 5, "a design is copied across");
+  assert.equal(now.m.get("b").updatedAt, 9, "a newer copy is never overwritten by an older one");
+  assert.deepEqual([...old.m.keys()], ["c"], "an unreadable design stays where it was");
+
+  const full = memory();
+  full.save = async () => { throw new StoreError("full"); };
+  const kept = memory([{ id: "a", updatedAt: 5 }]);
+  await assert.rejects(() => moveDesigns(kept, full));
+  assert.ok(kept.m.has("a"), "a failed copy never deletes the original");
+}
+
 console.log("api: all assertions passed");

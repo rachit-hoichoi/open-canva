@@ -17,7 +17,9 @@ import { ProjectsPanel } from "@/panels/ProjectsPanel";
 export function PanelHost() {
   const rail = useEditor((s) => s.rail);
   const setRail = useEditor((s) => s.setRail);
+  const viewing = useEditor((s) => s.viewing);
 
+  if (viewing) return null;
   if (!rail) {
     return (
       <button
@@ -46,8 +48,6 @@ export function PanelHost() {
         {rail === "audio" && <AudioPanel />}
         {rail === "tools" && <ToolsPanel />}
         {rail === "projects" && <ProjectsPanel />}
-        {rail === "apps" && <Stub title="Apps" body="Third-party apps are out of scope for this build." />}
-        {rail === "magic" && <Stub title="Magic" body="AI generation needs a model provider; not wired up." />}
       </div>
 
       <button
@@ -57,15 +57,6 @@ export function PanelHost() {
       >
         <ChevronLeft />
       </button>
-    </div>
-  );
-}
-
-function Stub({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-      <h2 className="text-[15px] font-semibold text-fg">{title}</h2>
-      <p className="text-[13px] text-fg-subtle">{body}</p>
     </div>
   );
 }
