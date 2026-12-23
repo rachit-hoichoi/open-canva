@@ -1,0 +1,211 @@
+import type { SpanStyle, TextAlign, TextElement, TextSpan } from "../model/types.ts";
+import { applyCase, runsIn } from "./richtext.ts";
+
+/**
+ * Text layout.
+ *
+ * One line breaker for the canvas on screen, the thumbnails and every download,
+ * so a paragraph cannot wrap in one place and run off the page in another. How
+ * wide a word is depends on the platform, so the caller passes that in.
+ */
+export interface FontSpec { family: string; size: number; weight: number; italic: boolean }
+export interface TextMetrics { width: number; ascent: number; descent: number }
+export type Measure = (text: string, font: FontSpec, letterSpacing: number) => TextMetrics;
+
+export interface Run {
+  text: string;
+  x: number;
+  width: number;
+  font: FontSpec;
+  color: string;
+  underline: boolean;
+  strike: boolean;
+  link?: string;
+}
+export interface Line { runs: Run[]; x: number; width: number; top: number; height: number; baseline: number; start: number; end: number }
+export interface TextLayout { lines: Line[]; height: number; width: number }
+
+export interface ParagraphStyle {
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  italic: boolean;
+  underline: boolean;
+  strikethrough: boolean;
+  color: string;
+  align: TextAlign;
+  lineHeight: number;
+  /** px */
+  letterSpacing: number;
+  textCase: TextElement["textCase"];
+}
+
+/** Scripts written without spaces may break between any two characters. */
+const WIDE = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
+
+interface Token { start: number; end: number; space: boolean }
+
+function tokenize(text: string, from: number, to: number): Token[] {
+  const out: Token[] = [];
+  let i = from;
+  while (i < to) {
+    const space = text[i] === " " || text[i] === "\t";
+    let j = i + 1;
+    if (space) while (j < to && (text[j] === " " || text[j] === "\t")) j++;
+    else if (!WIDE.test(text[i])) {
+      while (j < to && text[j] !== " " && text[j] !== "\t" && !WIDE.test(text[j])) {
+        j++;
+        if ((text[j - 1] === "-" || text[j - 1] === "\u2014") && j < to && /[^\s\d]/.test(text[j])) break;
+      }
+    }
+    out.push({ start: i, end: j, space });
+    i = j;
+  }
+  return out;
+}
+
+const fontOf = (p: ParagraphStyle, s: SpanStyle): FontSpec => ({
+  family: s.fontFamily ?? p.fontFamily,
+  size: s.fontSize ?? p.fontSize,
+  weight: s.fontWeight ?? p.fontWeight,
+  italic: s.italic ?? p.italic,
+});
+
+/** Grapheme boundaries, so a forced break never cuts an emoji or an accent. */
+const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter() : null;
+export const graphemes = (s: string): string[] =>
+  segmenter ? Array.from(segmenter.segment(s), (g) => g.segment) : Array.from(s);
+
+export function layoutText(
+  text: string, spans: TextSpan[] | undefined, p: ParagraphStyle, maxWidth: number, measure: Measure,
+): TextLayout {
+  const shown = (from: number, to: number) => applyCase(text.slice(from, to), p.textCase, text.slice(Math.max(0, from - 1), from));
+  const widthOf = (from: number, to: number) =>
+    runsIn(spans, from, to).reduce((w, r) => w + measure(shown(r.start, r.end), fontOf(p, r.style), p.letterSpacing).width, 0);
+
+  const lines: Line[] = [];
+  let top = 0, widest = 0;
+
+  const emit = (from: number, to: number, soft: boolean) => {
+    // A soft-wrapped line hangs its trailing spaces: they take no part in alignment.
+    let end = to;
+    if (soft) while (end > from && /[ \t]/.test(text[end - 1])) end--;
+
+    const pieces = runsIn(spans, from, end);
+    const strut = fontOf(p, pieces.length ? {} : runsIn(spans, from, from + 1)[0]?.style ?? {});
+    let above = 0, below = 0;
+    const box = (f: FontSpec, m: TextMetrics) => {
+      const lh = f.size * p.lineHeight;
+      const a = m.ascent + (lh - (m.ascent + m.descent)) / 2;
+      above = Math.max(above, a); below = Math.max(below, lh - a);
+    };
+    box(strut, measure("x", strut, 0));
+
+    const runs: Run[] = [];
+    const gaps = p.align === "justify" && soft;
+    let x = 0, spaces = 0;
+    for (const r of pieces) {
+      const font = fontOf(p, r.style);
+      const parts = gaps ? tokenize(text, r.start, r.end) : [{ start: r.start, end: r.end, space: false }];
+      for (const t of parts) {
+        const str = shown(t.start, t.end);
+        const m = measure(str, font, p.letterSpacing);
+        box(font, m);
+        if (t.space) spaces++;
+        runs.push({
+          text: str, x, width: m.width, font,
+          color: r.style.color ?? p.color,
+          underline: r.style.underline ?? (p.underline || !!r.style.link),
+          strike: r.style.strikethrough ?? p.strikethrough,
+          link: r.style.link,
+        });
+        x += m.width;
+      }
+    }
+    if (gaps && spaces) {
+      const extra = Math.max(0, maxWidth - x) / spaces;
+      let shift = 0;
+      for (const r of runs) { r.x += shift; if (/^[ \t]+$/.test(r.text)) { r.width += extra; shift += extra; } }
+      x += extra * spaces;
+    }
+    const lx = p.align === "center" ? (maxWidth - x) / 2 : p.align === "right" ? maxWidth - x : 0;
+    for (const r of runs) r.x += lx;
+    lines.push({ runs, x: lx, width: x, top, height: above + below, baseline: top + above, start: from, end });
+    top += above + below;
+    widest = Math.max(widest, x);
+  };
+
+  let from = 0;
+  while (from <= text.length) {
+    let to = text.indexOf("\n", from);
+    if (to < 0) to = text.length;
+
+    let lineStart = from, used = 0, hasWord = false;
+    for (const t of tokenize(text, from, to)) {
+      const w = widthOf(t.start, t.end);
+      if (t.space) { used += w; continue; }
+      if (hasWord && used + w > maxWidth + 0.05) { emit(lineStart, t.start, true); lineStart = t.start; used = 0; }
+      if (w > maxWidth + 0.05 && t.end - t.start > 1) {
+        // One word wider than the box: break it between characters.
+        let at = t.start;
+        for (const g of graphemes(text.slice(t.start, t.end))) {
+          const gw = widthOf(at, at + g.length);
+          if (used + gw > maxWidth + 0.05 && at > lineStart) { emit(lineStart, at, true); lineStart = at; used = 0; }
+          used += gw; at += g.length;
+        }
+      } else used += w;
+      hasWord = true;
+    }
+    emit(lineStart, to, false);
+    from = to + 1;
+  }
+  return { lines, height: top, width: widest };
+}
+
+export const paragraphOf = (el: TextElement): ParagraphStyle => ({
+  fontFamily: el.fontFamily, fontSize: el.fontSize, fontWeight: el.fontWeight, italic: el.italic,
+  underline: el.underline, strikethrough: el.strikethrough, color: el.color, align: el.align,
+  lineHeight: el.lineHeight, letterSpacing: el.letterSpacing * el.fontSize, textCase: el.textCase,
+});
+
+/** Space between the box edge and its text, from the box itself and from the Background effect. */
+export const textInset = (el: TextElement): number =>
+  (el.padding ?? 0) + (el.effect.type === "background" ? el.effect.spread : 0);
+
+export const listIndent = (el: TextElement): number => (el.listStyle === "none" ? 0 : el.fontSize * 1.2);
+
+/** Height the box needs so that no line falls outside it. */
+export function textHeight(el: TextElement, measure: Measure, width = el.w): number {
+  const inset = textInset(el);
+  const room = Math.max(1, width - inset * 2 - listIndent(el));
+  return layoutText(el.text || " ", el.spans, paragraphOf(el), room, measure).height + inset * 2;
+}
+
+const SHAPES_TEXT: (keyof TextElement)[] = [
+  "spans", "padding", "fontFamily", "fontSize", "fontWeight", "italic",
+  "lineHeight", "letterSpacing", "textCase", "listStyle", "effect",
+];
+
+/**
+ * How a text box follows a change of style. A box that fitted its text goes on
+ * fitting it, and one with room to spare grows only once the text runs out of
+ * room. Null when nothing has to move, or when the change set a size itself.
+ */
+export function refitText(was: TextElement, now: TextElement, measure: Measure): Pick<TextElement, "x" | "y" | "w" | "h"> | null {
+  if (was.text !== now.text || was.w !== now.w || was.h !== now.h) return null;
+  if (!SHAPES_TEXT.some((k) => was[k] !== now[k])) return null;
+  // More padding pushes the edges out and leaves the lines as they were.
+  const grown = textInset(now) - textInset(was);
+  const w = now.w + grown * 2;
+  const need = textHeight(now, measure, w);
+  const tight = was.h <= textHeight(was, measure) + 2;
+  const h = tight ? need : Math.max(now.h + grown * 2, need);
+  if (Math.abs(h - now.h) < 0.5 && !grown) return null;
+  // Down from the top edge, along the box's own axis when it is turned.
+  const down = (h - now.h - grown * 2) / 2, a = (now.rotation * Math.PI) / 180;
+  return {
+    x: now.x + (now.w - w) / 2 - Math.sin(a) * down,
+    y: now.y + (now.h - h) / 2 + Math.cos(a) * down,
+    w, h,
+  };
+}

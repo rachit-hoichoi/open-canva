@@ -44,7 +44,7 @@ export class StoreError extends Error {
   }
 }
 
-const summarise = (doc: DesignDoc, thumbnail?: string): DesignSummary => ({
+export const summarise = (doc: DesignDoc, thumbnail?: string): DesignSummary => ({
   id: doc.id,
   title: doc.title,
   preset: doc.preset,
@@ -175,3 +175,5 @@ export class HttpDesignStore implements DesignStore {
     await this.json<unknown>(`/designs/${id}`, { method: "DELETE" });
   }
 }
+
+export { BrowserDb, IndexedDesignStore, moveDesigns } from "./idb.ts";

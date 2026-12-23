@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
 import { Plus, Copy, Trash2, ChevronUp, ChevronDown } from "lucide-react";
 import { useEditor } from "@/store/editor";
-import { pageToSvg } from "@open-canva/render";
+import { PageThumb } from "@/ui/PageThumb";
 
 /**
  * Page thumbnail strip above the footer. Active page outlined; hover reveals
@@ -36,7 +35,7 @@ export function PagesStrip() {
               aria-label={`Page ${i + 1}`}
               aria-current={i === pageIndex}
             >
-              <Thumb index={i} />
+              <PageThumb page={p} />
             </button>
             <span className="absolute bottom-1 left-1 rounded bg-black/55 px-1 text-[10px] font-medium text-white tabular-nums">
               {i + 1}
@@ -78,26 +77,5 @@ function Mini({
     >
       {children}
     </button>
-  );
-}
-
-/** Live SVG thumbnail — no rasterisation, so it stays cheap. */
-function Thumb({ index }: { index: number }) {
-  const doc = useEditor((s) => s.doc);
-  const page = doc.pages[index];
-  const [svg, setSvg] = useState("");
-
-  useEffect(() => {
-    // Rebuild on any change to this page.
-    setSvg(pageToSvg(doc, page));
-  }, [doc, page]);
-
-  if (!svg) return null;
-  return (
-    <div
-      className="size-full [&>svg]:size-full"
-      // The SVG is generated from our own document model, not external input.
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
   );
 }

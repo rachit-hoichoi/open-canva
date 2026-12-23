@@ -1,9 +1,9 @@
-import { useState } from "react";
-import { Type, Hash } from "lucide-react";
+import { useRef, useState } from "react";
+import { Hash, Type, Upload } from "lucide-react";
 import { useEditor } from "@/store/editor";
-import { makeText, type TextPreset } from "@open-canva/core";
+import { makeText, type TextElement, type TextPreset } from "@open-canva/core";
 import { PanelSearch, SectionRow } from "./PanelChrome";
-import { FONTS } from "./FontPicker";
+import { addFonts, FONT_FILES, PAIRS, useFonts } from "@/lib/fonts";
 
 /**
  * Text panel. Mirrors the observed layout: search, a primary "Add a text box"
@@ -15,32 +15,32 @@ export function TextPanel() {
   const doc = useEditor((s) => s.doc);
   const add = useEditor((s) => s.addElement);
   const brand = useEditor((s) => s.brand);
-  const setRail = useEditor((s) => s.setRail);
+  const addMany = useEditor((s) => s.addElements);
+  const { all } = useFonts();
+  const file = useRef<HTMLInputElement>(null);
 
   const cx = doc.width / 2, cy = doc.height / 2;
   // Scale preset sizes to the document so a business card does not get 72px type.
   const k = Math.min(doc.width, doc.height) / 1080;
 
-  const insert = (p: TextPreset, font?: string) => {
-    const t = makeText(p, cx, cy, font ?? (p === "body" ? brand.fonts.body : p === "heading" ? brand.fonts.heading : brand.fonts.subheading));
-    t.fontSize = Math.max(8, Math.round(t.fontSize * k));
-    t.w = Math.round(t.w * k);
-    t.h = Math.round(t.h * k);
-    t.x = cx - t.w / 2;
-    t.y = cy - t.h / 2;
-    add(t);
+  const sized = (p: TextPreset, font: string): TextElement => {
+    const t = makeText(p, cx, cy, font);
+    const w = Math.round(t.w * k), h = Math.round(t.h * k);
+    return { ...t, fontSize: Math.max(8, Math.round(t.fontSize * k)), w, h, x: cx - w / 2, y: cy - h / 2 };
+  };
+  const insert = (p: TextPreset, font = brand.fonts[p === "body" ? "body" : p === "heading" ? "heading" : "subheading"]) => add(sized(p, font));
+
+  /** A heading with a line of text under it, in two fonts that go together. */
+  const insertPair = (head: string, body: string) => {
+    const a = { ...sized("heading", head), text: head, align: "center" as const };
+    const b = { ...sized("body", body), text: `Set with ${body}`, align: "center" as const };
+    const top = cy - (a.h + b.h) / 2;
+    addMany([{ ...a, y: top }, { ...b, y: top + a.h }]);
   };
 
-  const combos = [
-    { head: "Playfair Display", body: "Inter" },
-    { head: "Archivo Black", body: "Space Grotesk" },
-    { head: "DM Serif Display", body: "Lora" },
-    { head: "Anton", body: "Poppins" },
-    { head: "Lobster", body: "Montserrat" },
-    { head: "Abril Fatface", body: "Inter" },
-  ].filter((c) => !q || `${c.head} ${c.body}`.toLowerCase().includes(q.toLowerCase()));
-
-  const fonts = FONTS.filter((f) => !q || f.toLowerCase().includes(q.toLowerCase()));
+  const match = (t: string) => t.toLowerCase().includes(q.trim().toLowerCase());
+  const pairs = PAIRS.filter(([h, b]) => match(`${h} ${b}`));
+  const fonts = all.filter(match);
 
   return (
     <div className="flex h-full flex-col">
@@ -83,18 +83,14 @@ export function TextPanel() {
 
         <SectionRow title="Font combinations">
           <div className="space-y-2 px-4">
-            {combos.map((c) => (
+            {pairs.map(([head, body]) => (
               <button
-                key={c.head}
-                onClick={() => insert("heading", c.head)}
+                key={head}
+                onClick={() => insertPair(head, body)}
                 className="w-full rounded-xl border border-[var(--border)] px-3 py-3 text-left transition-colors hover:bg-[var(--hover-layer)]"
               >
-                <div className="truncate text-[19px] leading-tight text-fg" style={{ fontFamily: `"${c.head}", serif` }}>
-                  {c.head}
-                </div>
-                <div className="mt-0.5 truncate text-[12px] text-fg-muted" style={{ fontFamily: `"${c.body}", sans-serif` }}>
-                  with {c.body}
-                </div>
+                <div className="truncate text-[19px] leading-tight text-fg" style={{ fontFamily: `"${head}", serif` }}>{head}</div>
+                <div className="mt-0.5 truncate text-[12px] text-fg-muted" style={{ fontFamily: `"${body}", sans-serif` }}>with {body}</div>
               </button>
             ))}
           </div>
@@ -102,6 +98,16 @@ export function TextPanel() {
 
         <SectionRow title="All fonts">
           <div className="space-y-1 px-4">
+            <input
+              ref={file} type="file" hidden multiple accept={FONT_FILES}
+              onChange={async (e) => { const picked = [...(e.target.files ?? [])]; e.target.value = ""; await addFonts(picked); }}
+            />
+            <button
+              onClick={() => file.current?.click()}
+              className="mb-1 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[var(--border)] text-[13px] font-medium text-fg hover:bg-[var(--hover-layer)] [&_svg]:size-4"
+            >
+              <Upload /> Upload a font
+            </button>
             {fonts.map((f) => (
               <button
                 key={f}

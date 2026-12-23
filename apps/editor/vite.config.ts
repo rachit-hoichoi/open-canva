@@ -21,10 +21,10 @@ export default defineConfig({
     },
   },
   server: { port: 5273 },
+  // The drawing workers import the core package, so they are modules too.
+  worker: { format: "es" },
   build: {
     // Source maps make the shipped bundle debuggable without shipping source.
-    // jsPDF is already split out by the dynamic import() in the PDF path, so
-    // it stays out of the entry chunk without manual chunking.
     sourcemap: true,
   },
 });

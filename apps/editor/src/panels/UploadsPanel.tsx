@@ -1,111 +1,101 @@
-import { useRef, useState } from "react";
-import { CloudUpload, Trash2 } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { CloudUpload, Loader2, Play, Trash2 } from "lucide-react";
+import { formatTime } from "@open-canva/core";
+import { useUrl } from "@/canvas/ElementView";
+import { hasDrop, importFiles, placeUpload, UPLOAD_MIME } from "@/lib/importFiles";
 import { useEditor, type Upload } from "@/store/editor";
-import { makeImage, uid } from "@open-canva/core";
-import { PanelSearch } from "./PanelChrome";
+import { ChipRow, PanelSearch } from "./PanelChrome";
 
 /**
- * Uploads panel. Files are read as data: URLs and kept in the store, which
- * keeps export free of CORS problems (a remote URL would taint the canvas).
+ * Uploads panel. Pictures and videos are kept as files in this browser, and a
+ * design refers to them, so a large one is never copied into every save.
  */
 export function UploadsPanel() {
   const uploads = useEditor((s) => s.uploads);
-  const addUpload = useEditor((s) => s.addUpload);
-  const add = useEditor((s) => s.addElement);
-  const doc = useEditor((s) => s.doc);
   const set = useEditor((s) => s.set);
   const [q, setQ] = useState("");
+  const [kind, setKind] = useState("");
   const [over, setOver] = useState(false);
+  const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  const ingest = async (files: FileList | File[]) => {
-    for (const f of Array.from(files)) {
-      if (!f.type.startsWith("image/")) continue;
-      const src = await new Promise<string>((res) => {
-        const r = new FileReader();
-        r.onload = () => res(String(r.result));
-        r.readAsDataURL(f);
-      });
-      const dims = await new Promise<{ w: number; h: number }>((res) => {
-        const i = new Image();
-        i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight });
-        i.onerror = () => res({ w: 800, h: 600 });
-        i.src = src;
-      });
-      addUpload({ id: uid("u"), name: f.name, src, w: dims.w, h: dims.h, kind: "image" });
-    }
+  const ingest = async (files: Iterable<File>) => {
+    setBusy(true);
+    try {
+      const { problems } = await importFiles(files);
+      if (problems.length) set({ notice: problems.join(" ") });
+    } finally { setBusy(false); }
   };
 
-  const place = (u: Upload) => {
-    // Fit the image into ~60% of the page while preserving aspect.
-    const maxW = doc.width * 0.6, maxH = doc.height * 0.6;
-    const s = Math.min(maxW / u.w, maxH / u.h, 1);
-    add(makeImage(u.src, doc.width / 2, doc.height / 2, Math.round(u.w * s), Math.round(u.h * s)));
-  };
-
-  const list = uploads.filter((u) => !q || u.name.toLowerCase().includes(q.toLowerCase()));
+  const list = useMemo(
+    () => uploads.filter((u) => (!kind || (kind === "Videos") === (u.kind === "video")) && u.name.toLowerCase().includes(q.trim().toLowerCase())),
+    [uploads, q, kind],
+  );
 
   return (
-    <div className="flex h-full flex-col">
+    <div
+      className={`flex h-full flex-col ${over ? "bg-brand-soft" : ""}`}
+      onDragOver={(e) => { if (hasDrop(e.dataTransfer) && e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false); }}
+      onDrop={(e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); setOver(false); void ingest([...e.dataTransfer.files]); }}
+    >
       <PanelSearch value={q} onChange={setQ} placeholder="Search your uploads" />
 
       <div className="px-4 pb-3">
         <input
-          ref={input}
-          type="file"
-          accept="image/*"
-          multiple
-          hidden
-          onChange={(e) => e.target.files && ingest(e.target.files)}
+          ref={input} type="file" accept="image/*,video/*,audio/*" multiple hidden
+          onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ""; void ingest(files); }}
         />
         <button
-          onClick={() => input.current?.click()}
-          onDragOver={(e) => { e.preventDefault(); setOver(true); }}
-          onDragLeave={() => setOver(false)}
-          onDrop={(e) => { e.preventDefault(); setOver(false); ingest(e.dataTransfer.files); }}
-          className={`flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white transition-all ${
-            over ? "scale-[1.02] opacity-90" : ""
-          }`}
+          onClick={() => input.current?.click()} disabled={busy}
+          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-70"
           style={{ background: "var(--brand-grad)" }}
         >
-          <CloudUpload className="size-[18px]" /> Upload files
+          {busy ? <><Loader2 className="size-[18px] animate-spin" /> Reading files…</> : <><CloudUpload className="size-[18px]" /> Upload files</>}
         </button>
-        <p className="mt-2 text-center text-[12px] text-fg-subtle">or drop images anywhere in this panel</p>
+        <p className="mt-2 text-center text-[12px] text-fg-subtle">Images, videos and audio. You can also drop files here or on the page.</p>
       </div>
 
-      <div
-        className="scrollbar-slim flex-1 overflow-y-auto px-4 pb-6"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => { e.preventDefault(); ingest(e.dataTransfer.files); }}
-      >
+      {uploads.some((u) => u.kind === "video") && <ChipRow items={["Images", "Videos"]} value={kind} onChange={setKind} />}
+
+      <div className="scrollbar-slim flex-1 overflow-y-auto px-4 pb-6">
         {list.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border)] px-4 py-10 text-center">
-            <p className="text-[13px] font-medium text-fg">Nothing uploaded yet</p>
-            <p className="mt-1 text-[12px] text-fg-subtle">Images stay in this browser — nothing is sent anywhere.</p>
+            <p className="text-[13px] font-medium text-fg">{uploads.length ? "Nothing matches" : "Nothing uploaded yet"}</p>
+            {!uploads.length && <p className="mt-1 text-[12px] text-fg-subtle">Files stay in this browser. Nothing is sent anywhere.</p>}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2">
-            {list.map((u) => (
-              <div key={u.id} className="group relative">
-                <button
-                  onClick={() => place(u)}
-                  className="block w-full overflow-hidden rounded-xl border border-[var(--border)] transition-transform hover:scale-[1.02]"
-                  title={`Add ${u.name}`}
-                >
-                  <img src={u.src} alt={u.name} className="checker block h-24 w-full object-cover" draggable={false} />
-                </button>
-                <button
-                  onClick={() => set({ uploads: uploads.filter((x) => x.id !== u.id) })}
-                  className="absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 [&_svg]:size-3.5"
-                  aria-label={`Remove ${u.name}`}
-                >
-                  <Trash2 />
-                </button>
-              </div>
-            ))}
-          </div>
+          <div className="grid grid-cols-2 gap-2">{list.map((u) => <Tile key={u.id} u={u} />)}</div>
         )}
       </div>
+    </div>
+  );
+}
+
+function Tile({ u }: { u: Upload }) {
+  const url = useUrl(u.poster ?? u.src);
+  // Saved designs may still show it, so the file itself is left for the sweep at the next start.
+  const remove = () => useEditor.setState((s) => ({ uploads: s.uploads.filter((x) => x.id !== u.id) }));
+  return (
+    <div className="group relative">
+      <button
+        onClick={() => placeUpload(u)} draggable title={`Add ${u.name}`}
+        onDragStart={(e) => { e.dataTransfer.setData(UPLOAD_MIME, u.id); e.dataTransfer.effectAllowed = "copy"; }}
+        className="block w-full overflow-hidden rounded-xl border border-[var(--border)] transition-transform hover:scale-[1.02]"
+      >
+        <span className="checker block h-24">{url && <img src={url} alt={u.name} className="block size-full object-cover" draggable={false} />}</span>
+      </button>
+      {u.kind === "video" && (
+        <span className="pointer-events-none absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-md bg-black/65 px-1.5 py-0.5 text-[11px] tabular-nums text-white [&_svg]:size-3">
+          <Play fill="currentColor" /> {formatTime(u.duration ?? 0)}
+        </span>
+      )}
+      <button
+        onClick={remove} aria-label={`Remove ${u.name}`}
+        className="absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-full bg-black/60 text-white opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 [&_svg]:size-3.5"
+      >
+        <Trash2 />
+      </button>
     </div>
   );
 }

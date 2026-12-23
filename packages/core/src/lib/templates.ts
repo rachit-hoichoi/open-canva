@@ -1,5 +1,6 @@
 import type { AnyElement, ShapeElement, TextElement, LineElement } from "../model/types.ts";
 import { makeLine, makeShape, makeText, uid } from "../model/factory.ts";
+import { MORE_TEMPLATES } from "./templatesMore.ts";
 
 /**
  * Templates are *generated* from primitives at the current page size, so they
@@ -12,26 +13,35 @@ export interface Template {
   category: string;
   background: string;
   build: (w: number, h: number) => AnyElement[];
+  /** the pages after the first, for a template that is a set */
+  more?: { background: string; build: (w: number, h: number) => AnyElement[] }[];
 }
 
+/** How wide a letter is against its size, for the fonts used below. */
+const LETTER: Record<string, number> = { "Archivo Black": .85, "Playfair Display": .62, "JetBrains Mono": .61 };
+
+/** Text sized for the page height, or smaller where a line would not fit the width. */
 const text = (
   t: string, x: number, y: number, w: number, h: number,
   opts: Partial<TextElement> = {},
-): TextElement => ({
-  ...makeText("body", 0, 0),
-  id: uid(),
-  text: t,
-  x, y, w, h,
-  fontSize: opts.fontSize ?? 32,
-  fontWeight: opts.fontWeight ?? 400,
-  fontFamily: opts.fontFamily ?? "Inter",
-  color: opts.color ?? "#111319",
-  align: opts.align ?? "left",
-  letterSpacing: opts.letterSpacing ?? 0,
-  lineHeight: opts.lineHeight ?? 1.2,
-  textCase: opts.textCase ?? "none",
-  ...opts,
-} as TextElement);
+): TextElement => {
+  const letter = (LETTER[opts.fontFamily ?? "Inter"] ?? .6) + (opts.textCase === "upper" ? .12 : 0) + (opts.letterSpacing ?? 0);
+  const longest = Math.max(...t.split("\n").map((line) => line.length));
+  return {
+    ...makeText("body", 0, 0),
+    text: t,
+    x, y, w, h,
+    fontWeight: 400,
+    fontFamily: "Inter",
+    color: "#111319",
+    align: "left",
+    letterSpacing: 0,
+    lineHeight: 1.2,
+    textCase: "none",
+    ...opts,
+    fontSize: Math.max(6, Math.round(Math.min(opts.fontSize ?? 32, w / (longest * letter)))),
+  };
+};
 
 const rect = (x: number, y: number, w: number, h: number, fill: string, r = 0): ShapeElement => ({
   ...makeShape("rect", 0, 0),
@@ -183,5 +193,5 @@ export const TEMPLATES: Template[] = [
       rule(w * 0.08, h * 0.72, w * 0.84, "#2a2a2a", Math.max(1, h * 0.003)),
     ],
   },
+  ...MORE_TEMPLATES,
 ];
-

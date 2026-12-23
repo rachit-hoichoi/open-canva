@@ -5,11 +5,17 @@
   "license": "MIT",
   "type": "module",
   "description": "Renders a design to SVG, raster or PDF. Browser APIs, no framework.",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc --noEmit" },
-  "dependencies": {
-    "@open-canva/core": "*",
-    "jspdf": "^4.2.1"
+  "exports": {
+    ".": "./src/index.ts"
   },
-  "devDependencies": { "typescript": "^5.9.3" }
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types src/files.test.mjs"
+  },
+  "dependencies": {
+    "@open-canva/core": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
 }

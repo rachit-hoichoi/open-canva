@@ -23,3 +23,15 @@ export {
 } from "./lib/timeline.ts";
 
 export * from "./lib/audio.ts";
+
+export * from "./lib/color.ts";
+export * from "./lib/gradient.ts";
+export * from "./lib/path.ts";
+export * from "./lib/richtext.ts";
+export * from "./lib/layout.ts";
+export * from "./lib/scene.ts";
+export * from "./lib/table.ts";
+export * from "./lib/chart.ts";
+export * from "./lib/animate.ts";
+export * from "./lib/ink.ts";
+export * from "./lib/sanitize.ts";

@@ -8,7 +8,9 @@
  * is written once.
  */
 
-export type ElementKind = "text" | "shape" | "image" | "line" | "frame" | "group";
+export type ElementKind =
+  | "text" | "shape" | "image" | "line" | "frame" | "group"
+  | "vector" | "table" | "chart" | "video";
 
 /** Geometry shared by every element. Units are design px, not screen px. */
 export interface Box {
@@ -29,6 +31,12 @@ export interface BaseElement extends Box {
   hidden?: boolean;
   /** Animation preset id from the Animate panel. */
   animation?: string;
+  /** When the animation runs: on entering the page, leaving it, or both. */
+  animateOn?: "enter" | "exit" | "both";
+  /** Opened when clicked in Present mode and in downloaded PDFs. */
+  link?: string;
+  flipX?: boolean;
+  flipY?: boolean;
 }
 
 export type TextAlign = "left" | "center" | "right" | "justify";
@@ -48,9 +56,34 @@ export type TextEffect =
   | { type: "neon"; intensity: number }
   | { type: "background"; roundness: number; spread: number; color: string; transparency: number };
 
+/**
+ * Styling for part of a text box. Offsets index into `text` (UTF-16 units, end
+ * exclusive). Anything left undefined falls back to the box's own style, so a
+ * box with no spans behaves exactly as it did before spans existed.
+ */
+export interface TextSpan {
+  start: number;
+  end: number;
+  color?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  italic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  link?: string;
+}
+export type SpanStyle = Omit<TextSpan, "start" | "end">;
+
 export interface TextElement extends BaseElement {
   kind: "text";
   text: string;
+  spans?: TextSpan[];
+  /** Box fill, e.g. a sticky note. Solid colour or CSS gradient. */
+  fill?: string;
+  padding?: number;
+  cornerRadius?: number;
+  vAlign?: "top" | "middle" | "bottom";
   fontFamily: string;
   fontSize: number;
   fontWeight: number;
@@ -98,6 +131,18 @@ export interface LineElement extends BaseElement {
   lineType: "straight" | "elbow" | "curved";
 }
 
+export interface ImageFilters {
+  brightness: number;
+  contrast: number;
+  saturate: number;
+  blur: number;
+  grayscale: number;
+  sepia: number;
+  hueRotate: number;
+}
+
+export interface CropRect { x: number; y: number; w: number; h: number }
+
 export interface ImageElement extends BaseElement {
   kind: "image";
   src: string;
@@ -106,15 +151,9 @@ export interface ImageElement extends BaseElement {
   /** normalised 0..1 focal offsets used when fit=cover */
   offsetX: number;
   offsetY: number;
-  filters: {
-    brightness: number;
-    contrast: number;
-    saturate: number;
-    blur: number;
-    grayscale: number;
-    sepia: number;
-    hueRotate: number;
-  };
+  filters: ImageFilters;
+  /** Visible part of the source, as fractions of its width and height. */
+  crop?: CropRect;
   cornerRadius: number;
   /** when the image sits inside a frame */
   frameId?: string;
@@ -133,8 +172,99 @@ export interface GroupElement extends BaseElement {
   childIds: string[];
 }
 
+/** One stroke or filled outline, in the vector's own coordinate space. */
+export interface VectorPath {
+  d: string;
+  /** undefined = an outline in the element's colour, "none" = leave empty */
+  fill?: string;
+  stroke?: string;
+  strokeWidth?: number;
+}
+
+/** Freehand drawings, signatures and library graphics. */
+export interface VectorElement extends BaseElement {
+  kind: "vector";
+  /** the coordinate space the paths are written in; stretched to the box */
+  vw: number;
+  vh: number;
+  paths: VectorPath[];
+  color: string;
+  strokeWidth: number;
+  /** highlighter strokes darken what is under them */
+  blend?: "multiply";
+}
+
+export interface TableCell {
+  text: string;
+  fill?: string;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  align?: "left" | "center" | "right";
+}
+
+export interface TableElement extends BaseElement {
+  kind: "table";
+  cells: TableCell[][];
+  /** fractions of the width and height; each list sums to 1 */
+  cols: number[];
+  rows: number[];
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  fill: string;
+  /** every second body row; empty string = same as `fill` */
+  altFill: string;
+  headerRow: boolean;
+  headerFill: string;
+  headerColor: string;
+  borderColor: string;
+  borderWidth: number;
+  padding: number;
+}
+
+export type ChartType =
+  | "column" | "stacked" | "bar" | "line" | "area" | "pie" | "donut" | "progress";
+
+export interface ChartSeries { name: string; values: number[]; color: string }
+
+export interface ChartElement extends BaseElement {
+  kind: "chart";
+  chart: ChartType;
+  title: string;
+  labels: string[];
+  series: ChartSeries[];
+  /** slice colours for pie, donut and progress */
+  palette: string[];
+  showLegend: boolean;
+  showValues: boolean;
+  showGrid: boolean;
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+}
+
+export interface VideoElement extends BaseElement {
+  kind: "video";
+  /** a URL, or "asset:<id>" for a file kept in the browser's own database */
+  src: string;
+  /** still frame shown when the video itself is not playing */
+  poster?: string;
+  /** full length of the source, seconds */
+  duration: number;
+  trimStart: number;
+  trimEnd: number;
+  volume: number; // 0..100
+  muted: boolean;
+  loop: boolean;
+  fit: "cover" | "contain" | "fill";
+  cornerRadius: number;
+  filters: ImageFilters;
+}
+
 export type AnyElement =
-  | TextElement | ShapeElement | LineElement | ImageElement | FrameElement | GroupElement;
+  | TextElement | ShapeElement | LineElement | ImageElement | FrameElement | GroupElement
+  | VectorElement | TableElement | ChartElement | VideoElement;
 
 // ───────────────────────── video ─────────────────────────
 
@@ -255,6 +385,9 @@ export interface DesignDoc {
 
 /** Brand kit, backing the Brand panel. */
 export interface BrandKit {
+  /** absent on kits saved before there could be more than one */
+  id?: string;
+  name?: string;
   colors: string[];
   fonts: { heading: string; subheading: string; body: string };
   logos: string[];

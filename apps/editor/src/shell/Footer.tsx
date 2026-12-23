@@ -3,12 +3,13 @@ import {
   Minus, Plus, Maximize2, LayoutGrid, StickyNote, Timer, HelpCircle, Layers, X, Play, Pause, RotateCcw,
 } from "lucide-react";
 import { useEditor } from "@/store/editor";
+import { PageThumb } from "@/ui/PageThumb";
 import { clipEnd } from "@open-canva/core";
 
 /**
  * Footer / status bar.
  * Left: Notes · Timer. Right: zoom slider + %, Pages toggle, counter,
- * grid view, fullscreen, help — as observed.
+ * grid view, present full screen, help.
  */
 export function Footer() {
   const zoom = useEditor((s) => s.zoom);
@@ -71,14 +72,14 @@ export function Footer() {
           >
             <Layers /> Pages
           </button>
-          <span className="px-1 text-[13px] text-fg-muted tabular-nums">
+          <span className="whitespace-nowrap px-1 text-[13px] text-fg-muted tabular-nums">
             {doc.video
               ? `${fmt(playhead)} / ${fmt(videoTotal(doc))}`
               : `${pageIndex + 1} / ${doc.pages.length}`}
           </span>
 
           <FootBtn icon={<LayoutGrid />} label="Grid view" onClick={() => setOverlay("grid")} />
-          <FootBtn icon={<Maximize2 />} label="Full screen" onClick={() => document.documentElement.requestFullscreen?.()} />
+          <FootBtn icon={<Maximize2 />} label="Full screen" onClick={() => set({ presenting: "show" })} />
           <FootBtn icon={<HelpCircle />} label="Help" onClick={() => setOverlay("help")} active={overlay === "help"} />
         </div>
       </footer>
@@ -105,7 +106,7 @@ function FootBtn({
       }`}
     >
       {icon}
-      <span className="hidden sm:inline">{label}</span>
+      <span className="hidden whitespace-nowrap lg:inline">{label}</span>
     </button>
   );
 }
@@ -154,22 +155,25 @@ function Sheet({
 function NotesOverlay({ onClose }: { onClose: () => void }) {
   const pageIndex = useEditor((s) => s.pageIndex);
   const notes = useEditor((s) => s.doc.pages[s.pageIndex]?.notes ?? "");
+  const viewing = useEditor((s) => s.viewing);
+  const typed = useRef(false);
+  // one undo step for everything typed while this is open
   const write = (v: string) => {
-    const s = useEditor.getState();
-    const pages = s.doc.pages.map((p, i) => (i === s.pageIndex ? { ...p, notes: v } : p));
-    s.set({ doc: { ...s.doc, pages, updatedAt: Date.now() } });
+    useEditor.getState().updatePage(pageIndex, { notes: v }, typed.current);
+    typed.current = true;
   };
   return (
     <Sheet title={`Notes — page ${pageIndex + 1}`} onClose={onClose}>
       <textarea
         autoFocus
+        readOnly={viewing}
         value={notes}
         onChange={(e) => write(e.target.value)}
         placeholder="Speaker notes for this page…"
         aria-label="Speaker notes"
         className="h-56 w-full resize-none rounded-xl border border-[var(--border)] bg-transparent p-3 text-[13px] leading-relaxed text-fg outline-none placeholder:text-fg-subtle focus:border-[var(--brand)]"
       />
-      <p className="mt-2 text-[12px] text-fg-subtle">Notes are saved with the design and are not shown on the page.</p>
+      <p className="mt-2 text-[12px] text-fg-subtle">Notes are saved with the design. You see them in presenter view; your audience does not.</p>
     </Sheet>
   );
 }
@@ -238,54 +242,37 @@ function TimerOverlay({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** All pages at once, click to jump — Canva's grid view. */
+/** All pages at once: click to open one, drag to change the order. */
 function GridOverlay({ onClose }: { onClose: () => void }) {
   const doc = useEditor((s) => s.doc);
   const pageIndex = useEditor((s) => s.pageIndex);
+  const viewing = useEditor((s) => s.viewing);
   const setPageIndex = useEditor((s) => s.setPageIndex);
-  const ratio = doc.height / doc.width;
+  const movePage = useEditor((s) => s.movePage);
+  const [held, setHeld] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
 
   return (
-    <Sheet title={`All pages — ${doc.pages.length}`} onClose={onClose} wide>
+    <Sheet title={`All pages (${doc.pages.length})`} onClose={onClose} wide>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
         {doc.pages.map((p, i) => (
           <button
             key={p.id}
+            draggable={!viewing}
+            onDragStart={(e) => { setHeld(i); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", ""); }}
+            onDragOver={(e) => { if (held !== null) { e.preventDefault(); setOver(i); } }}
+            onDrop={(e) => { e.preventDefault(); if (held !== null && held !== i) movePage(held, i); setHeld(null); setOver(null); }}
+            onDragEnd={() => { setHeld(null); setOver(null); }}
             onClick={() => { setPageIndex(i); onClose(); }}
             aria-label={`Go to page ${i + 1}`}
             aria-current={i === pageIndex}
             className={`group relative overflow-hidden rounded-xl border-2 transition-colors ${
-              i === pageIndex ? "border-[var(--brand)]" : "border-[var(--border)] hover:border-[var(--fg-subtle)]"
-            }`}
+              i === pageIndex || (over === i && held !== i) ? "border-[var(--brand)]" : "border-[var(--border)] hover:border-[var(--fg-subtle)]"
+            } ${held === i ? "opacity-50" : ""} ${p.hidden ? "[&>*:first-child]:opacity-40" : ""}`}
           >
-            <div className="relative w-full" style={{ paddingTop: `${ratio * 100}%`, background: p.background }}>
-              {/* Elements are drawn to scale inside the thumbnail, so the grid
-                  reads as the design rather than as empty cards. */}
-              <div className="absolute inset-0">
-                {p.elements.filter((e) => !e.hidden).slice(0, 40).map((e) => (
-                  <span
-                    key={e.id}
-                    className="absolute block"
-                    style={{
-                      left: `${(e.x / doc.width) * 100}%`,
-                      top: `${(e.y / doc.height) * 100}%`,
-                      width: `${(e.w / doc.width) * 100}%`,
-                      height: `${(e.h / doc.height) * 100}%`,
-                      transform: e.rotation ? `rotate(${e.rotation}deg)` : undefined,
-                      background:
-                        e.kind === "text" ? "transparent"
-                        : e.kind === "shape" ? (e as { fill?: string }).fill ?? "var(--track)"
-                        : "var(--track)",
-                      borderBottom: e.kind === "text" ? "2px solid var(--fg-subtle)" : undefined,
-                      opacity: e.opacity,
-                      borderRadius: 2,
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
+            <span className="block" style={{ aspectRatio: `${doc.width} / ${doc.height}` }}><PageThumb page={p} width={360} /></span>
             <span className="absolute bottom-1 left-1 rounded bg-black/55 px-1.5 text-[10px] font-medium text-white tabular-nums">
-              {i + 1}
+              {i + 1}{p.name ? ` ${p.name}` : ""}{p.hidden ? " (hidden)" : ""}
             </span>
           </button>
         ))}
@@ -310,15 +297,23 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
       title: "Design",
       keys: [
         [`${mod} ⏎`, "Add page"], [`${mod} G`, "Group"], [`${mod} ⇧ G`, "Ungroup"],
-        [`${mod} ⌥ L`, "Lock / unlock"], [`${mod} ]`, "Bring forward"], [`${mod} [`, "Send backward"],
+        ["⌥ ⇧ L", "Lock / unlock"], [`${mod} ]`, "Bring forward"], [`${mod} [`, "Send backward"],
         ["⌫", "Delete"], ["Arrows", "Nudge (⇧ for 10px)"],
+        [`${mod} ⌥ C`, "Copy style"], [`${mod} ⌥ V`, "Paste style"],
+      ],
+    },
+    {
+      title: "Tools",
+      keys: [
+        ["V", "Select"], ["T", "Text"], ["R", "Shape"], ["L", "Line"], ["D", "Draw"], ["S", "Sticky note"],
+        ["Esc", "Leave a tool, or deselect"],
       ],
     },
     {
       title: "View",
       keys: [
         [`${mod} +`, "Zoom in"], [`${mod} −`, "Zoom out"], [`${mod} 0`, "Fit to screen"],
-        ["Space + drag", "Pan"], ["T", "Text panel"], ["R", "Elements panel"], ["Esc", "Deselect"],
+        ["Space + drag", "Pan"], ["PgUp / PgDn", "Previous / next page"], [`${mod} ⌥ ⏎`, "Present full screen"],
       ],
     },
     ...(video

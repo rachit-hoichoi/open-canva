@@ -1,7 +1,12 @@
-/**
- * @open-canva/render — turns a design into bytes.
- *
- * Browser APIs (canvas, Image, jsPDF) but no framework: usable from the
- * editor, a worker, or a headless browser.
- */
 export * from "./export.ts";
+export { loadBlob, playableUrl, setAssetResolver, sourceId } from "./assets.ts";
+export { blobToDataUrl, loadDocFonts, onFontsChanged, registerFont } from "./fonts.ts";
+export { FootageReader, footageOn, footageTime, jobFor, pageJob } from "./job.ts";
+export { measure, measureVersion } from "./measure.ts";
+export { videoConfig } from "./mp4.ts";
+export { context2d, paintOps } from "./paint.ts";
+export { inOrder, poolSize, run, setPoolSize, workersInUse } from "./pool.ts";
+export { importPptx } from "./pptxImport.ts";
+export { hasSound, playClip } from "./sound.ts";
+export { esc, opsToSvg } from "./svg.ts";
+export { unzip, zip } from "./zip.ts";

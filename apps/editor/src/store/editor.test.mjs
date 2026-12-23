@@ -25,6 +25,19 @@ const ids = () => S().page().elements.map((e) => e.id);
   assert.equal(S().page().elements[0].x, 100, "one undo reverts the whole drag");
 }
 
+// a press that changed nothing is no undo step
+{
+  load([el("a", { x: 100 })]);
+  S().updateElement("a", { x: 150 });
+  S().commit();
+  S().commit();
+  assert.equal(S().past.length, 2, "idle commits do not pile up");
+  S().undo();
+  assert.equal(S().page().elements[0].x, 100, "undo steps over them to the last real change");
+  S().redo();
+  assert.equal(S().page().elements[0].x, 150, "and redo brings it back");
+}
+
 // deleting a group takes its members; locked elements stay
 {
   load([el("a"), el("b"), el("c", { locked: true }), g("g", ["a", "b"])]);

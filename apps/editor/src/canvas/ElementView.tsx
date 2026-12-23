@@ -1,392 +1,214 @@
-import { memo } from "react";
-import type {
-  AnyElement, FrameElement, ImageElement, LineElement, ShapeElement, TextElement,
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import {
+  elementOps, filterCss, isNeutral, placeImage, scalePath, shapePath,
+  type AnyElement, type FrameElement, type ImageElement, type ImageFilters, type ImageOp, type VideoElement,
 } from "@open-canva/core";
-import { shapePath, curvedTextPath, curveAnchor } from "@open-canva/core";
+import { footageTime, measure, measureVersion, onFontsChanged, opsToSvg, playableUrl } from "@open-canva/render";
+import { useEditor } from "@/store/editor";
 
-/** CSS text-shadow/stroke stack for the observed Effects presets. */
-export function textEffectStyle(el: TextElement): React.CSSProperties {
-  const e = el.effect;
-  const dirRad = (deg: number) => (deg * Math.PI) / 180;
-  switch (e.type) {
-    case "shadow": {
-      const d = (e.offset / 100) * el.fontSize;
-      const x = Math.cos(dirRad(e.direction)) * d;
-      const y = Math.sin(dirRad(e.direction)) * d;
-      return { textShadow: `${x.toFixed(2)}px ${y.toFixed(2)}px ${e.blur}px ${withAlpha(e.color, 1 - e.transparency / 100)}` };
-    }
-    case "lift":
-      return { textShadow: `0 ${(e.intensity / 100) * 6}px ${(e.intensity / 100) * 18}px rgba(0,0,0,${0.15 + e.intensity / 400})` };
-    case "hollow":
-      // The stroke colour must be the element's own, written literally.
-      // `currentColor` resolves against `color` — which this same rule sets to
-      // transparent — so the outline was transparent too and the text
-      // vanished from the canvas while still appearing in exports.
-      return { WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px ${el.color}`, color: "transparent" } as React.CSSProperties;
-    case "outline":
-      return { WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px ${e.color}` } as React.CSSProperties;
-    case "splice": {
-      const d = (e.offset / 100) * el.fontSize;
-      const x = Math.cos(dirRad(e.direction)) * d;
-      const y = Math.sin(dirRad(e.direction)) * d;
-      return {
-        // Same `currentColor` trap as hollow: the outline needs the element's
-        // literal colour, since `color` here is transparent.
-        WebkitTextStroke: `${(e.thickness / 100) * (el.fontSize / 12)}px ${el.color}`,
-        color: "transparent",
-        textShadow: `${x.toFixed(2)}px ${y.toFixed(2)}px 0 ${e.color}`,
-      } as React.CSSProperties;
-    }
-    case "echo": {
-      const d = (e.offset / 100) * el.fontSize;
-      const x = Math.cos(dirRad(e.direction)) * d;
-      const y = Math.sin(dirRad(e.direction)) * d;
-      return {
-        textShadow: `${x.toFixed(2)}px ${y.toFixed(2)}px 0 ${withAlpha(e.color, 0.5)}, ${(x * 2).toFixed(2)}px ${(y * 2).toFixed(2)}px 0 ${withAlpha(e.color, 0.25)}`,
-      };
-    }
-    case "glitch": {
-      const d = (e.offset / 100) * el.fontSize;
-      const x = Math.cos(dirRad(e.direction)) * d;
-      const y = Math.sin(dirRad(e.direction)) * d;
-      return { textShadow: `${x.toFixed(2)}px ${y.toFixed(2)}px 0 #00e5ff, ${(-x).toFixed(2)}px ${(-y).toFixed(2)}px 0 #ff2d78` };
-    }
-    case "neon": {
-      const i = e.intensity / 100;
-      return {
-        textShadow: `0 0 ${4 * i}px currentColor, 0 0 ${12 * i}px currentColor, 0 0 ${26 * i}px currentColor`,
-      };
-    }
-    default:
-      return {};
-  }
+/* -------------------------------------------------------------------------- */
+/*  What an element looks like on the canvas                                   */
+/*                                                                             */
+/*  Text, shapes, lines, drawings, tables and charts are described once, in    */
+/*  core/lib/scene.ts, and drawn from that description here and in every       */
+/*  export. Only pictures and footage are left to the browser's own <img> and  */
+/*  <video>, placed with the same arithmetic the exports use.                  */
+/* -------------------------------------------------------------------------- */
+
+const subscribeFonts = (fn: () => void) => onFontsChanged(fn);
+/** Changes when a font arrives, because text laid out before that is wrong. */
+export const useFontsVersion = () => useSyncExternalStore(subscribeFonts, measureVersion);
+
+/** Something an <img> or <video> can load, for any source a design may hold. */
+export function useUrl(src: string | undefined): string | undefined {
+  const direct = src && !src.startsWith("asset:") ? src : undefined;
+  const [held, setHeld] = useState<{ src: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!src || direct) return;
+    let live = true;
+    void playableUrl(src).then((url) => { if (live && url) setHeld({ src, url }); });
+    return () => { live = false; };
+  }, [src, direct]);
+  return direct ?? (held && held.src === src ? held.url : undefined);
 }
 
-function withAlpha(hex: string, a: number) {
-  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  if (!m) return hex;
-  return `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${a})`;
-}
-
-const caseTransform = (c: TextElement["textCase"]) =>
-  c === "upper" ? "uppercase" : c === "lower" ? "lowercase" : c === "title" ? "capitalize" : "none";
-
-/**
- * Curved text has to be SVG — CSS cannot run a baseline round an arc — so the
- * effect stack is re-expressed as paint attributes instead of text-shadow.
- * Only the stroke-based effects survive the translation; the shadow-based ones
- * (lift, echo, glitch, neon) have no attribute equivalent and are dropped
- * rather than being silently approximated into something that would not match
- * the exported file.
- */
-function curvedPaint(el: TextElement): { fill: string; stroke?: string; strokeWidth?: number; paintOrder?: string } {
-  const e = el.effect;
-  const w = (t: number) => (t / 100) * (el.fontSize / 12);
-  switch (e.type) {
-    case "hollow":
-      return { fill: "none", stroke: el.color, strokeWidth: w(e.thickness) };
-    case "outline":
-      return { fill: el.color, stroke: e.color, strokeWidth: w(e.thickness), paintOrder: "stroke" };
-    case "splice":
-      return { fill: "none", stroke: el.color, strokeWidth: w(e.thickness) };
-    default:
-      return { fill: el.color };
-  }
-}
-
-function CurvedTextView({ el }: { el: TextElement }) {
-  const lines = el.text.split("\n");
-  const lh = el.fontSize * el.lineHeight;
-  // Stack the lines around the vertical centre of the box, the same way the
-  // flat renderer's flex centring does.
-  const top = -((lines.length - 1) * lh) / 2;
-  const { startOffset, anchor } = curveAnchor(el.align);
-  const paint = curvedPaint(el);
-  const text =
-    el.textCase === "upper" ? (s: string) => s.toUpperCase() :
-    el.textCase === "lower" ? (s: string) => s.toLowerCase() :
-    el.textCase === "title" ? (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase()) :
-    (s: string) => s;
-
+function Drawing({ el }: { el: AnyElement }) {
+  const fonts = useFontsVersion();
+  const html = useMemo(
+    () => opsToSvg(elementOps(el, { measure }), { prefix: `c${el.id.replace(/[^\w-]/g, "")}` }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [el, fonts],
+  );
   return (
     <svg
-      width="100%"
-      height="100%"
-      viewBox={`0 0 ${el.w} ${el.h}`}
-      // The arc bows outside the element's box by design; clipping it would
-      // cut the apex off every curve.
-      style={{ overflow: "visible", display: "block" }}
-    >
-      <defs>
-        {lines.map((_, i) => {
-          const p = curvedTextPath(el.w, el.h, el.curve, el.fontSize, top + i * lh);
-          return p ? <path key={i} id={`${el.id}-curve-${i}`} d={p.d} fill="none" /> : null;
-        })}
-      </defs>
-      {lines.map((line, i) => (
-        <text
-          key={i}
-          fontFamily={`"${el.fontFamily}", Inter, sans-serif`}
-          fontSize={el.fontSize}
-          fontWeight={el.fontWeight}
-          fontStyle={el.italic ? "italic" : "normal"}
-          letterSpacing={el.letterSpacing * el.fontSize}
-          textDecoration={
-            [el.underline && "underline", el.strikethrough && "line-through"].filter(Boolean).join(" ") || undefined
-          }
-          fill={paint.fill}
-          stroke={paint.stroke}
-          strokeWidth={paint.strokeWidth}
-          paintOrder={paint.paintOrder}
-          textAnchor={anchor}
-        >
-          <textPath href={`#${el.id}-curve-${i}`} startOffset={startOffset}>
-            {text(line) || " "}
-          </textPath>
-        </text>
-      ))}
-    </svg>
-  );
-}
-
-function TextView({ el }: { el: TextElement }) {
-  const bg = el.effect.type === "background" ? el.effect : null;
-  const curved = el.curve !== 0 && curvedTextPath(el.w, el.h, el.curve, el.fontSize) !== null;
-  const body = curved ? (
-    <CurvedTextView el={el} />
-  ) : (
-    <div
-      style={{
-        width: "100%",
-        height: "100%",
-        display: "flex",
-        alignItems: "center",
-        justifyContent:
-          el.align === "center" ? "center" : el.align === "right" ? "flex-end" : "flex-start",
-        fontFamily: `"${el.fontFamily}", Inter, sans-serif`,
-        fontSize: el.fontSize,
-        fontWeight: el.fontWeight,
-        fontStyle: el.italic ? "italic" : "normal",
-        textDecoration: [el.underline && "underline", el.strikethrough && "line-through"]
-          .filter(Boolean).join(" ") || "none",
-        color: el.color,
-        textAlign: el.align,
-        lineHeight: el.lineHeight,
-        letterSpacing: `${el.letterSpacing}em`,
-        textTransform: caseTransform(el.textCase),
-        whiteSpace: "pre-wrap",
-        wordBreak: "break-word",
-        overflow: "visible",
-        ...textEffectStyle(el),
-      }}
-    >
-      {el.listStyle !== "none" ? (
-        <ul style={{ margin: 0, paddingInlineStart: "1.2em", listStyleType: el.listStyle === "number" ? "decimal" : "disc" }}>
-          {el.text.split("\n").map((l, i) => <li key={i}>{l}</li>)}
-        </ul>
-      ) : (
-        el.text
-      )}
-    </div>
-  );
-
-  if (!bg) return body;
-  return (
-    <div
-      style={{
-        width: "100%", height: "100%",
-        background: withAlpha(bg.color, 1 - bg.transparency / 100),
-        borderRadius: bg.roundness,
-        padding: bg.spread,
-        boxSizing: "border-box",
-      }}
-    >
-      {body}
-    </div>
-  );
-}
-
-function ShapeView({ el }: { el: ShapeElement }) {
-  const dash =
-    el.strokeStyle === "dashed" ? "8 6" : el.strokeStyle === "dotted" ? "1 6" : undefined;
-  if (el.shape === "rounded" || (el.shape === "rect" && el.cornerRadius > 0)) {
-    return (
-      <div
-        style={{
-          width: "100%", height: "100%",
-          background: el.fill,
-          borderRadius: el.cornerRadius,
-          border: el.strokeWidth ? `${el.strokeWidth}px ${el.strokeStyle} ${el.stroke}` : undefined,
-          boxSizing: "border-box",
-        }}
-      />
-    );
-  }
-  return (
-    <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={{ overflow: "visible", display: "block" }}>
-      <path
-        d={shapePath(el.shape)}
-        fill={el.fill}
-        stroke={el.strokeWidth ? el.stroke : "none"}
-        // non-scaling-stroke measures the width outside the 0..100 viewBox, so it
-        // takes the design px as-is; converting to viewBox units as well drew a
-        // 12px border on a 670px star at under 2px.
-        strokeWidth={el.strokeWidth}
-        strokeDasharray={dash}
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
-
-/** Marker ids are per element: a shared `arrow-end` made every arrowhead take the first line's colour. */
-const capId = (lineId: string, kind: LineElement["startCap"], at: "start" | "end") => `${lineId}-${kind}-${at}`;
-
-function cap(lineId: string, kind: LineElement["startCap"], at: "start" | "end") {
-  if (kind === "none") return null;
-  const id = capId(lineId, kind, at);
-  const flip = at === "start" ? "rotate(180)" : "";
-  return (
-    <marker id={id} key={id} markerWidth="10" markerHeight="10" refX="5" refY="5" orient="auto">
-      <g transform={`${flip} translate(${at === "start" ? -10 : 0},0)`}>
-        {kind === "arrow" && <path d="M0,0 L10,5 L0,10 Z" fill="currentColor" />}
-        {kind === "dot" && <circle cx="5" cy="5" r="4" fill="currentColor" />}
-        {kind === "square" && <rect x="1" y="1" width="8" height="8" fill="currentColor" />}
-        {kind === "diamond" && <path d="M5,0 L10,5 L5,10 L0,5 Z" fill="currentColor" />}
-      </g>
-    </marker>
-  );
-}
-
-function LineView({ el }: { el: LineElement }) {
-  const dash = el.strokeStyle === "dashed" ? "10 7" : el.strokeStyle === "dotted" ? "1 7" : undefined;
-  const y = el.h / 2;
-  const d =
-    el.lineType === "curved"
-      ? `M0,${y} Q${el.w / 2},${y - Math.min(60, el.w / 4)} ${el.w},${y}`
-      : el.lineType === "elbow"
-        ? `M0,${y} H${el.w / 2} V${y} H${el.w}`
-        : `M0,${y} H${el.w}`;
-  return (
-    <svg width="100%" height="100%" viewBox={`0 0 ${el.w} ${el.h}`} preserveAspectRatio="none"
-         style={{ overflow: "visible", color: el.stroke, display: "block" }}>
-      <defs>{[cap(el.id, el.startCap, "start"), cap(el.id, el.endCap, "end")]}</defs>
-      <path
-        d={d}
-        fill="none"
-        stroke={el.stroke}
-        strokeWidth={el.strokeWidth}
-        strokeDasharray={dash}
-        strokeLinecap="round"
-        markerStart={el.startCap !== "none" ? `url(#${capId(el.id, el.startCap, "start")})` : undefined}
-        markerEnd={el.endCap !== "none" ? `url(#${capId(el.id, el.endCap, "end")})` : undefined}
-      />
-    </svg>
-  );
-}
-
-export function imageFilterCss(f: ImageElement["filters"]) {
-  return [
-    `brightness(${f.brightness}%)`,
-    `contrast(${f.contrast}%)`,
-    `saturate(${f.saturate}%)`,
-    f.blur ? `blur(${f.blur}px)` : "",
-    f.grayscale ? `grayscale(${f.grayscale}%)` : "",
-    f.sepia ? `sepia(${f.sepia}%)` : "",
-    f.hueRotate ? `hue-rotate(${f.hueRotate}deg)` : "",
-  ].filter(Boolean).join(" ");
-}
-
-function ImageView({ el }: { el: ImageElement }) {
-  return (
-    <img
-      src={el.src}
-      alt=""
-      draggable={false}
-      style={{
-        width: "100%", height: "100%",
-        objectFit: el.fit,
-        objectPosition: `${el.offsetX * 100}% ${el.offsetY * 100}%`,
-        borderRadius: el.cornerRadius,
-        filter: imageFilterCss(el.filters),
-        display: "block",
-        userSelect: "none",
-      }}
+      aria-hidden
+      width={el.w}
+      height={el.h}
+      viewBox={`0 0 ${Math.max(el.w, 0.01)} ${Math.max(el.h, 0.01)}`}
+      style={{ display: "block", overflow: "visible" }}
+      dangerouslySetInnerHTML={{ __html: html }}
     />
   );
 }
 
-function FrameView({ el, child }: { el: FrameElement; child?: ImageElement }) {
-  const clipId = `clip-${el.id}`;
+const naturals = new Map<string, { w: number; h: number }>();
+
+function place(size: { w: number; h: number } | undefined, op: Pick<ImageOp, "w" | "h" | "fit" | "ox" | "oy" | "crop">, filters: ImageFilters | undefined) {
+  const filter = isNeutral(filters) ? undefined : filterCss(filters!);
+  if (!size) {
+    return {
+      box: { left: 0, top: 0, width: op.w, height: op.h },
+      media: { width: "100%", height: "100%", objectFit: op.fit, filter } as CSSProperties,
+    };
+  }
+  const p = placeImage(size.w, size.h, { x: 0, y: 0, ...op });
+  const kx = p.w / p.sw, ky = p.h / p.sh;
+  return {
+    box: { left: p.x, top: p.y, width: p.w, height: p.h },
+    media: {
+      position: "absolute", left: -p.sx * kx, top: -p.sy * ky,
+      width: size.w * kx, height: size.h * ky, maxWidth: "none", filter,
+    } as CSSProperties,
+  };
+}
+
+function Picture({ el, w, h, fit = el.fit }: { el: ImageElement; w: number; h: number; fit?: ImageElement["fit"] }) {
+  const url = useUrl(el.src);
+  const [, loaded] = useState(0);
+  const size = naturals.get(el.src);
+  const { box, media } = place(size, { w, h, fit, ox: el.offsetX, oy: el.offsetY, crop: el.crop }, el.filters);
+  if (!url) return <div style={{ width: w, height: h, background: "#e5e7eb" }} />;
   return (
-    <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={{ display: "block" }}>
-      <defs>
-        <clipPath id={clipId} clipPathUnits="objectBoundingBox">
-          <path d={normalisePath(shapePath(el.shape))} />
-        </clipPath>
-      </defs>
-      <g clipPath={`url(#${clipId})`}>
-        {child ? (
-          <image
-            href={child.src}
-            x="0" y="0" width="100" height="100"
-            preserveAspectRatio="xMidYMid slice"
-            style={{ filter: imageFilterCss(child.filters) }}
-          />
-        ) : (
-          <rect x="0" y="0" width="100" height="100" fill={el.fill} />
-        )}
-      </g>
-    </svg>
+    <div style={{ position: "absolute", overflow: "hidden", ...box }}>
+      <img
+        src={url}
+        alt=""
+        draggable={false}
+        decoding="async"
+        style={media}
+        onLoad={(e) => {
+          const i = e.currentTarget;
+          // An SVG with no size of its own reports 0; its box is then the best guess.
+          naturals.set(el.src, { w: i.naturalWidth || w, h: i.naturalHeight || h });
+          if (!size) loaded((v) => v + 1);
+        }}
+      />
+    </div>
+  );
+}
+
+const rounded = (r: number, w: number, h: number) => Math.min(r, w / 2, h / 2);
+
+function FrameView({ el, child }: { el: FrameElement; child: ImageElement }) {
+  const d = useMemo(() => scalePath(shapePath(el.shape), el.w / 100, el.h / 100), [el.shape, el.w, el.h]);
+  return (
+    <div style={{ position: "absolute", inset: 0, clipPath: `path("${d}")` }}>
+      <Picture el={child} w={el.w} h={el.h} fit="cover" />
+    </div>
   );
 }
 
 /**
- * Convert a 0..100 path to the 0..1 space clipPathUnits=objectBoundingBox
- * needs.
- *
- * An elliptical arc is `A rx ry rotation large-arc sweep x y`, and the two
- * flags are booleans, not lengths. Scaling every number in the path turned
- * `A50,50 0 1,1 …` into `A0.5,0.5 0 0.01,0.01 …`, which the SVG parser
- * rejects outright — a circle frame then clipped to a zero-length path and
- * rendered nothing. So the arc parameters are walked positionally and only
- * the radii and the endpoint are divided.
+ * Footage follows the timeline on a video project. On a page that has no
+ * timeline it holds its first frame until it is played from the toolbar.
  */
-function normalisePath(d: string) {
-  const NUM = /-?\d*\.?\d+(?:e[-+]?\d+)?/gi;
-  const scale = (n: string) => (parseFloat(n) / 100).toFixed(4);
+function VideoView({ el }: { el: VideoElement }) {
+  const url = useUrl(el.src);
+  const poster = useUrl(el.poster);
+  const ref = useRef<HTMLVideoElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>();
+  const latest = useRef(el);
+  latest.current = el;
 
-  // Split into commands so arc arguments can be handled by position.
-  return d.replace(/([AaMmLlHhVvCcSsQqTtZz])([^AaMmLlHhVvCcSsQqTtZz]*)/g, (_m, cmd: string, args: string) => {
-    const nums = args.match(NUM) ?? [];
-    if (!nums.length) return cmd;
-
-    if (cmd === "A" || cmd === "a") {
-      // Seven arguments per arc, possibly repeated: rx ry rot large sweep x y
-      const out: string[] = [];
-      for (let i = 0; i < nums.length; i += 7) {
-        const [rx, ry, rot, large, sweep, x, y] = nums.slice(i, i + 7);
-        if (y === undefined) { out.push(...nums.slice(i)); break; }
-        // rotation is an angle and the two flags are booleans: all unscaled.
-        out.push(scale(rx), scale(ry), rot, large, sweep, scale(x), scale(y));
+  useEffect(() => {
+    const v = ref.current;
+    if (!v || !url) return;
+    const follow = () => {
+      const s = useEditor.getState();
+      const it = latest.current;
+      const scene = s.doc.video ? s.doc.clips?.find((c) => c.kind === "scene" && c.pageId === s.doc.pages[s.pageIndex]?.id) : undefined;
+      v.muted = it.muted;
+      v.volume = Math.max(0, Math.min(1, (it.volume / 100) * s.masterVolume));
+      if (scene) {
+        const t = footageTime(it, Math.max(0, s.playhead - scene.start));
+        const past = !it.loop && s.playhead - scene.start >= it.trimEnd - it.trimStart;
+        if (Math.abs(v.currentTime - t) > (s.playing ? 0.25 : 0.02)) v.currentTime = t;
+        if (s.playing && !past) { if (v.paused) void v.play().catch(() => {}); }
+        else if (!v.paused) v.pause();
+      } else if (s.previewVideoId === it.id) {
+        if (v.currentTime < it.trimStart - 0.05 || v.currentTime >= it.trimEnd - 0.03) v.currentTime = it.trimStart;
+        if (v.paused) void v.play().catch(() => {});
+      } else {
+        if (!v.paused) v.pause();
+        if (Math.abs(v.currentTime - it.trimStart) > 0.02) v.currentTime = it.trimStart;
       }
-      return `${cmd}${out.join(" ")}`;
-    }
+    };
+    const onTime = () => {
+      const s = useEditor.getState();
+      const it = latest.current;
+      if (s.previewVideoId !== it.id || v.currentTime < it.trimEnd - 0.05) return;
+      if (it.loop) v.currentTime = it.trimStart; else s.set({ previewVideoId: null });
+    };
+    follow();
+    v.addEventListener("loadedmetadata", follow);
+    v.addEventListener("timeupdate", onTime);
+    const stop = useEditor.subscribe(follow);
+    return () => { stop(); v.removeEventListener("loadedmetadata", follow); v.removeEventListener("timeupdate", onTime); v.pause(); };
+  }, [url]);
 
-    return `${cmd}${nums.map(scale).join(" ")}`;
-  });
+  const { box, media } = place(size, { w: el.w, h: el.h, fit: el.fit, ox: 0.5, oy: 0.5 }, el.filters);
+  return (
+    <div style={{ position: "absolute", inset: 0, overflow: "hidden", borderRadius: rounded(el.cornerRadius, el.w, el.h) }}>
+      <div style={{ position: "absolute", overflow: "hidden", ...box }}>
+        {url ? (
+          <video
+            ref={ref} src={url} poster={poster} playsInline preload="auto" style={media}
+            onLoadedMetadata={(e) => setSize({ w: e.currentTarget.videoWidth || el.w, h: e.currentTarget.videoHeight || el.h })}
+          />
+        ) : poster ? <img src={poster} alt="" style={{ width: "100%", height: "100%", objectFit: el.fit }} /> : (
+          <div style={{ width: "100%", height: "100%", background: "#1f2430" }} />
+        )}
+      </div>
+    </div>
+  );
 }
 
-export const ElementView = memo(function ElementView({
-  el, child,
-}: { el: AnyElement; child?: ImageElement }) {
+function View({ el, child }: { el: AnyElement; child?: ImageElement }) {
   switch (el.kind) {
-    case "text": return <TextView el={el} />;
-    case "shape": return <ShapeView el={el} />;
-    case "line": return <LineView el={el} />;
-    case "image": return <ImageView el={el} />;
-    case "frame": return <FrameView el={el} child={child} />;
     case "group": return null;
-    default: return null;
+    case "image": return (
+      <div style={{ position: "absolute", inset: 0, overflow: "hidden", borderRadius: rounded(el.cornerRadius, el.w, el.h) }}>
+        <Picture el={el} w={el.w} h={el.h} />
+      </div>
+    );
+    case "video": return <VideoView el={el} />;
+    case "frame": return child ? <FrameView el={el} child={child} /> : <Drawing el={el} />;
+    default: return <Drawing el={el} />;
   }
-});
+}
+
+/** Where an element sits is the wrapper's business, so moving one redraws nothing. */
+const PLACEMENT = new Set(["x", "y", "rotation", "opacity", "locked", "name", "flipX", "flipY", "animation", "animateOn"]);
+function sameLook(a: AnyElement | undefined, b: AnyElement | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const x = a as unknown as Record<string, unknown>, y = b as unknown as Record<string, unknown>;
+  for (const k in x) if (!PLACEMENT.has(k) && x[k] !== y[k]) return false;
+  for (const k in y) if (!PLACEMENT.has(k) && !(k in x)) return false;
+  return true;
+}
+
+export const ElementView = memo(View, (a, b) => sameLook(a.el, b.el) && sameLook(a.child, b.child));
+
+/** The box an element sits in, on the canvas and in presentations alike. */
+export function boxStyle(el: AnyElement): CSSProperties {
+  const t = [
+    el.rotation ? `rotate(${el.rotation}deg)` : "",
+    el.flipX || el.flipY ? `scale(${el.flipX ? -1 : 1}, ${el.flipY ? -1 : 1})` : "",
+  ].filter(Boolean).join(" ");
+  return {
+    position: "absolute", left: el.x, top: el.y, width: el.w, height: el.h,
+    transform: t || undefined, opacity: el.opacity,
+    mixBlendMode: el.kind === "vector" && el.blend ? "multiply" : undefined,
+  };
+}
