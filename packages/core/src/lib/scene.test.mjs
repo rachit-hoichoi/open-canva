@@ -112,6 +112,22 @@ const finite = (ops, where) => { for (const o of flat(ops)) for (const [k, v] of
   assert.equal(plain.shadow, undefined, "no shadow when none is set");
 }
 
+// ── RTL list: bullet and indent gutter mirror to the right ──
+{
+  const base = C.makeText("body", 0, 0);
+  const mk = (direction, text) => ({ ...base, text, listStyle: "bullet", direction, align: "left", w: 400, h: 200 });
+  for (const [dir, text, side] of [["rtl", "مرحبا", "right"], ["ltr", "Hello", "left"]]) {
+    const ops = C.elementOps(mk(dir, text), { measure }).filter((o) => o.t === "text");
+    const marker = ops.find((o) => o.text === "•");
+    const runs = ops.filter((o) => o !== marker);
+    assert.ok(marker && runs.length, `${dir} list has a bullet and text`);
+    const runMinX = Math.min(...runs.map((o) => o.x));
+    const runMaxX = Math.max(...runs.map((o) => o.x + o.width));
+    if (side === "right") assert.ok(marker.x >= runMaxX - 0.01, `RTL bullet sits right of the text (${marker.x} ≥ ${runMaxX})`);
+    else assert.ok(marker.x + marker.width <= runMinX + 0.01, `LTR bullet sits left of the text (${marker.x + marker.width} ≤ ${runMinX})`);
+  }
+}
+
 // ── text effects reach the ops ──
 {
   const t = C.makeText("heading", 0, 0);

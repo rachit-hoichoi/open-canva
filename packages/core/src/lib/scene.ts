@@ -173,7 +173,9 @@ function textOps(el: TextElement, ctx: SceneContext): Op[] {
   const lay = layoutText(el.text, el.spans, p, Math.max(1, el.w - inset * 2 - indent), ctx.measure);
   const room = el.h - inset * 2;
   const y0 = inset + (el.vAlign === "top" ? 0 : el.vAlign === "bottom" ? room - lay.height : (room - lay.height) / 2);
-  const x0 = inset + indent;
+  // RTL keeps the indent gutter (and list marker) on the right; LTR on the left.
+  const rtl = lay.dir === "rtl";
+  const x0 = inset + (rtl ? 0 : indent);
 
   let left = ctx.reveal ?? Infinity;
   let item = 0;
@@ -185,7 +187,9 @@ function textOps(el: TextElement, ctx: SceneContext): Op[] {
       const mark = el.listStyle === "number" ? `${item}.` : "•";
       const w = ctx.measure(mark, font, 0).width;
       const gap = el.fontSize * (el.listStyle === "number" ? 0.28 : 0.45);
-      ops.push({ t: "text", text: mark, x: x0 + (line.runs[0]?.x ?? line.x) - gap - w, y: y0 + line.baseline, width: w, font, spacing: 0, ...effectPaint(el.effect, el.fontSize, el.color) });
+      // LTR: marker in the left gutter, before the first run. RTL: in the right gutter, past the text's right edge.
+      const markX = rtl ? x0 + (el.w - inset * 2 - indent) + gap : x0 + (line.runs[0]?.x ?? line.x) - gap - w;
+      ops.push({ t: "text", text: mark, x: markX, y: y0 + line.baseline, width: w, font, spacing: 0, ...effectPaint(el.effect, el.fontSize, el.color) });
     }
     for (const run of line.runs) {
       if (left <= 0) break;

@@ -28,7 +28,7 @@ export interface Run {
   rtl: boolean;
 }
 export interface Line { runs: Run[]; x: number; width: number; top: number; height: number; baseline: number; start: number; end: number }
-export interface TextLayout { lines: Line[]; height: number; width: number }
+export interface TextLayout { lines: Line[]; height: number; width: number; dir: Direction }
 
 export interface ParagraphStyle {
   fontFamily: string;
@@ -163,7 +163,14 @@ export function layoutText(
       for (const r of order) { r.x += shift; if (/^[ \t]+$/.test(r.text)) { r.width += extra; shift += extra; } }
       x += extra * spaces;
     }
-    const lx = p.align === "center" ? (maxWidth - x) / 2 : p.align === "right" ? maxWidth - x : 0;
+    // Alignment is logical: under an RTL base, physical left/right swap, and a
+    // justified line that can't stretch (last line, or any RTL line) falls back
+    // to the reading-start edge. ponytail: explicit left/right flip under RTL —
+    // start/end semantics, since TextAlign has no logical values.
+    let a = p.align;
+    if (a === "justify") a = base === "rtl" ? "right" : "left";
+    else if (base === "rtl") a = a === "left" ? "right" : a === "right" ? "left" : a;
+    const lx = a === "center" ? (maxWidth - x) / 2 : a === "right" ? maxWidth - x : 0;
     for (const r of order) r.x += lx;
     lines.push({ runs: order, x: lx, width: x, top, height: above + below, baseline: top + above, start: from, end });
     top += above + below;
@@ -194,7 +201,7 @@ export function layoutText(
     emit(lineStart, to, false);
     from = to + 1;
   }
-  return { lines, height: top, width: widest };
+  return { lines, height: top, width: widest, dir: base };
 }
 
 export const paragraphOf = (el: TextElement): ParagraphStyle => ({

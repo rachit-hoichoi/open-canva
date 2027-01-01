@@ -56,4 +56,17 @@ const byX = (line) => [...line.runs].sort((a, b) => a.x - b.x);
   assert.equal(byX(l).map((r) => r.text).join(""), "আমি বাংলায়", "Bengali order preserved");
 }
 
+// ── logical alignment: RTL paragraphs anchor to the right by default ──
+{
+  const lay = (text, dir, align) => C.layoutText(text, undefined, { ...P(dir), align }, 200, measure);
+  assert.equal(lay("Hello", "auto", "left").dir, "ltr", "layoutText exposes resolved base dir");
+  assert.equal(lay("שלום", "auto", "left").dir, "rtl", "Hebrew resolves to an rtl base");
+  // "שלום" ≈ 4×10 = 40 wide in the test metric; width 200.
+  assert.ok(Math.abs(lay("שלום", "auto", "left").lines[0].x - 160) < 1, "RTL default-left anchors at the right edge");
+  assert.ok(Math.abs(lay("Hello", "auto", "left").lines[0].x - 0) < 1, "LTR default-left stays at the left edge");
+  // explicit align flips under RTL (start/end semantics)
+  assert.ok(Math.abs(lay("שלום", "rtl", "right").lines[0].x - 0) < 1, "RTL + explicit right flips to the left edge");
+  assert.ok(Math.abs(lay("שלום", "rtl", "center").lines[0].x - 80) < 1, "RTL center stays centred");
+}
+
 console.log("bidi: all checks passed");
