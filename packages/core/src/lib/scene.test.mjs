@@ -1,6 +1,7 @@
 /** Headless checks for text layout, drawing ops, charts, tables, animation and imports. */
 import assert from "node:assert/strict";
 import * as C from "../index.ts";
+import { scalePath } from "./path.ts";
 
 const measure = (t, f, ls) => ({ width: C.graphemes(t).length * (f.size * 0.5 + ls), ascent: f.size * 0.8, descent: f.size * 0.2 });
 const flat = (ops) => ops.flatMap((o) => (o.t === "group" ? flat(o.ops) : [o]));
@@ -84,6 +85,47 @@ const finite = (ops, where) => { for (const o of flat(ops)) for (const [k, v] of
   for (const el of els) { const ops = C.elementOps(el, { measure }); assert.ok(ops.length, el.kind); finite(ops, el.kind); }
   const arrow = C.elementOps({ ...C.makeLine(0, 0), endCap: "arrow" }, { measure });
   assert.equal(arrow.length, 2, "an arrow has a line and a head");
+}
+
+// ── frame clip: arbitrary path overrides the named shape, scaled to the frame box ──
+{
+  const f = C.makeFrameFromPath("M0,0 L10,0 L10,20 Z", 10, 20, 100, 100, 200);
+  assert.equal(f.w, 200, "frame width is the given size");
+  assert.equal(f.h, 400, "frame height follows the vw:vh aspect");
+  const [g] = C.elementOps(f, {});
+  assert.equal(g.t, "group");
+  assert.equal(g.clip, scalePath("M0,0 L10,0 L10,20 Z", f.w / 10, f.h / 20), "clip is the path scaled to the frame box");
+  const [named] = C.elementOps(C.makeFrame("circle", 0, 0, 100), {});
+  assert.ok(named.clip && named.clip !== g.clip, "a named-shape frame still clips by its shape");
+}
+
+// ── shape drop shadow: carried through to the draw op (path and rect cases) ──
+{
+  const sh = { dx: 0, dy: 8, blur: 24, color: "#0f172a2e" };
+  const [tri] = C.elementOps({ ...C.makeShape("triangle", 0, 0, 100), shadow: sh }, {});
+  assert.equal(tri.t, "path");
+  assert.deepEqual(tri.shadow, sh, "a path shape carries its shadow");
+  const [card] = C.elementOps({ ...C.makeShape("rect", 0, 0, 100), cornerRadius: 12, shadow: sh }, {});
+  assert.equal(card.t, "rect");
+  assert.deepEqual(card.shadow, sh, "a rounded-rect shape carries its shadow");
+  const [plain] = C.elementOps(C.makeShape("triangle", 0, 0, 100), {});
+  assert.equal(plain.shadow, undefined, "no shadow when none is set");
+}
+
+// ── RTL list: bullet and indent gutter mirror to the right ──
+{
+  const base = C.makeText("body", 0, 0);
+  const mk = (direction, text) => ({ ...base, text, listStyle: "bullet", direction, align: "left", w: 400, h: 200 });
+  for (const [dir, text, side] of [["rtl", "مرحبا", "right"], ["ltr", "Hello", "left"]]) {
+    const ops = C.elementOps(mk(dir, text), { measure }).filter((o) => o.t === "text");
+    const marker = ops.find((o) => o.text === "•");
+    const runs = ops.filter((o) => o !== marker);
+    assert.ok(marker && runs.length, `${dir} list has a bullet and text`);
+    const runMinX = Math.min(...runs.map((o) => o.x));
+    const runMaxX = Math.max(...runs.map((o) => o.x + o.width));
+    if (side === "right") assert.ok(marker.x >= runMaxX - 0.01, `RTL bullet sits right of the text (${marker.x} ≥ ${runMaxX})`);
+    else assert.ok(marker.x + marker.width <= runMinX + 0.01, `LTR bullet sits left of the text (${marker.x + marker.width} ≤ ${runMinX})`);
+  }
 }
 
 // ── text effects reach the ops ──

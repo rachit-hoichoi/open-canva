@@ -1,4 +1,6 @@
 import type { SpanStyle, TextAlign, TextElement, TextSpan } from "../model/types.ts";
+import { type Direction, containsRtl, detectDirection, embeddingLevels, reorderByLevels } from "./bidi.ts";
+import { breakOpportunities, trimEndIndex } from "./linebreak.ts";
 import { applyCase, runsIn } from "./richtext.ts";
 
 /**
@@ -21,9 +23,13 @@ export interface Run {
   underline: boolean;
   strike: boolean;
   link?: string;
+  /** Bidi embedding level (odd = right-to-left); used to reorder the line visually. */
+  level: number;
+  /** Drawn right-to-left, so renderers shape and anchor it accordingly. */
+  rtl: boolean;
 }
 export interface Line { runs: Run[]; x: number; width: number; top: number; height: number; baseline: number; start: number; end: number }
-export interface TextLayout { lines: Line[]; height: number; width: number }
+export interface TextLayout { lines: Line[]; height: number; width: number; dir: Direction }
 
 export interface ParagraphStyle {
   fontFamily: string;
@@ -38,6 +44,22 @@ export interface ParagraphStyle {
   /** px */
   letterSpacing: number;
   textCase: TextElement["textCase"];
+  /** Base writing direction; "auto" resolves to the first strong character. */
+  direction: "ltr" | "rtl" | "auto";
+}
+
+/** Maximal spans of one embedding level within [from, to), left to right. */
+function levelSegments(from: number, to: number, levels: Uint8Array, origin: number): { start: number; end: number; level: number }[] {
+  const out: { start: number; end: number; level: number }[] = [];
+  let i = from;
+  while (i < to) {
+    const level = levels[i - origin] ?? 0;
+    let j = i + 1;
+    while (j < to && (levels[j - origin] ?? 0) === level) j++;
+    out.push({ start: i, end: j, level });
+    i = j;
+  }
+  return out;
 }
 
 /** Scripts written without spaces may break between any two characters. */
@@ -86,6 +108,9 @@ export function layoutText(
   const lines: Line[] = [];
   let top = 0, widest = 0;
 
+  // Paragraph base direction: explicit, or the first strong character, else LTR.
+  const base: Direction = p.direction === "auto" ? (detectDirection(text) ?? "ltr") : p.direction;
+
   const emit = (from: number, to: number, soft: boolean) => {
     // A soft-wrapped line hangs its trailing spaces: they take no part in alignment.
     let end = to;
@@ -101,36 +126,54 @@ export function layoutText(
     };
     box(strut, measure("x", strut, 0));
 
+    // Bidi only when the line actually holds RTL, so pure LTR (incl. Indic) is untouched.
+    const levels = containsRtl(text.slice(from, end)) ? embeddingLevels(text.slice(from, end), base) : null;
+    const rtlLine = levels !== null;
+
     const runs: Run[] = [];
-    const gaps = p.align === "justify" && soft;
-    let x = 0, spaces = 0;
+    const gaps = p.align === "justify" && soft && !rtlLine; // ponytail: justify stays LTR; RTL justify falls back to aligned
+    let spaces = 0;
     for (const r of pieces) {
       const font = fontOf(p, r.style);
       const parts = gaps ? tokenize(text, r.start, r.end) : [{ start: r.start, end: r.end, space: false }];
       for (const t of parts) {
-        const str = shown(t.start, t.end);
-        const m = measure(str, font, p.letterSpacing);
-        box(font, m);
         if (t.space) spaces++;
-        runs.push({
-          text: str, x, width: m.width, font,
-          color: r.style.color ?? p.color,
-          underline: r.style.underline ?? (p.underline || !!r.style.link),
-          strike: r.style.strikethrough ?? p.strikethrough,
-          link: r.style.link,
-        });
-        x += m.width;
+        // Split the part at embedding-level boundaries so each run is one direction.
+        const segs = levels ? levelSegments(t.start, t.end, levels, from) : [{ start: t.start, end: t.end, level: 0 }];
+        for (const seg of segs) {
+          const str = shown(seg.start, seg.end);
+          const m = measure(str, font, p.letterSpacing);
+          box(font, m);
+          runs.push({
+            text: str, x: 0, width: m.width, font, level: seg.level, rtl: seg.level % 2 === 1,
+            color: r.style.color ?? p.color,
+            underline: r.style.underline ?? (p.underline || !!r.style.link),
+            strike: r.style.strikethrough ?? p.strikethrough,
+            link: r.style.link,
+          });
+        }
       }
     }
+    // Rule L2: reorder to visual (left-to-right) order, then lay out along x.
+    const order = reorderByLevels(runs);
+    let x = 0;
+    for (const r of order) { r.x = x; x += r.width; }
     if (gaps && spaces) {
       const extra = Math.max(0, maxWidth - x) / spaces;
       let shift = 0;
-      for (const r of runs) { r.x += shift; if (/^[ \t]+$/.test(r.text)) { r.width += extra; shift += extra; } }
+      for (const r of order) { r.x += shift; if (/^[ \t]+$/.test(r.text)) { r.width += extra; shift += extra; } }
       x += extra * spaces;
     }
-    const lx = p.align === "center" ? (maxWidth - x) / 2 : p.align === "right" ? maxWidth - x : 0;
-    for (const r of runs) r.x += lx;
-    lines.push({ runs, x: lx, width: x, top, height: above + below, baseline: top + above, start: from, end });
+    // Alignment is logical: under an RTL base, physical left/right swap, and a
+    // justified line that can't stretch (last line, or any RTL line) falls back
+    // to the reading-start edge. ponytail: explicit left/right flip under RTL —
+    // start/end semantics, since TextAlign has no logical values.
+    let a = p.align;
+    if (a === "justify") a = base === "rtl" ? "right" : "left";
+    else if (base === "rtl") a = a === "left" ? "right" : a === "right" ? "left" : a;
+    const lx = a === "center" ? (maxWidth - x) / 2 : a === "right" ? maxWidth - x : 0;
+    for (const r of order) r.x += lx;
+    lines.push({ runs: order, x: lx, width: x, top, height: above + below, baseline: top + above, start: from, end });
     top += above + below;
     widest = Math.max(widest, x);
   };
@@ -140,32 +183,39 @@ export function layoutText(
     let to = text.indexOf("\n", from);
     if (to < 0) to = text.length;
 
-    let lineStart = from, used = 0, hasWord = false;
-    for (const t of tokenize(text, from, to)) {
-      const w = widthOf(t.start, t.end);
-      if (t.space) { used += w; continue; }
-      if (hasWord && used + w > maxWidth + 0.05) { emit(lineStart, t.start, true); lineStart = t.start; used = 0; }
-      if (w > maxWidth + 0.05 && t.end - t.start > 1) {
-        // One word wider than the box: break it between characters.
-        let at = t.start;
-        for (const g of graphemes(text.slice(t.start, t.end))) {
+    // Wrap at UAX #14 opportunities (spaces, hyphens, CJK, …), not just spaces.
+    // Trailing spaces of a segment hang, so they don't count toward the fit.
+    let lineStart = from, used = 0, segStart = from;
+    for (const bo of breakOpportunities(text.slice(from, to))) {
+      const segEnd = from + bo.position;
+      if (segEnd <= segStart) continue;
+      const visEnd = trimEndIndex(text, segStart, segEnd);
+      const visW = widthOf(segStart, visEnd);
+      const fullW = visEnd === segEnd ? visW : widthOf(segStart, segEnd);
+      if (lineStart < segStart && used + visW > maxWidth + 0.05) { emit(lineStart, segStart, true); lineStart = segStart; used = 0; }
+      if (lineStart === segStart && visW > maxWidth + 0.05) {
+        // One segment wider than the box: break it between grapheme clusters.
+        let at = segStart, acc = 0;
+        for (const g of graphemes(text.slice(segStart, visEnd))) {
           const gw = widthOf(at, at + g.length);
-          if (used + gw > maxWidth + 0.05 && at > lineStart) { emit(lineStart, at, true); lineStart = at; used = 0; }
-          used += gw; at += g.length;
+          if (acc + gw > maxWidth + 0.05 && at > lineStart) { emit(lineStart, at, true); lineStart = at; acc = 0; }
+          acc += gw; at += g.length;
         }
-      } else used += w;
-      hasWord = true;
+        used = acc + (fullW - visW);
+      } else used += fullW;
+      segStart = segEnd;
     }
     emit(lineStart, to, false);
     from = to + 1;
   }
-  return { lines, height: top, width: widest };
+  return { lines, height: top, width: widest, dir: base };
 }
 
 export const paragraphOf = (el: TextElement): ParagraphStyle => ({
   fontFamily: el.fontFamily, fontSize: el.fontSize, fontWeight: el.fontWeight, italic: el.italic,
   underline: el.underline, strikethrough: el.strikethrough, color: el.color, align: el.align,
   lineHeight: el.lineHeight, letterSpacing: el.letterSpacing * el.fontSize, textCase: el.textCase,
+  direction: el.direction ?? "auto",
 });
 
 /** Space between the box edge and its text, from the box itself and from the Background effect. */

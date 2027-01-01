@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
 import {
   CHART_COLORS, CHART_KINDS, FRAME_SHAPES, PHOTO_GRIDS, SHAPE_GROUPS, STICKY_COLORS, STICKY_NAMES,
-  makeChart, makeFrame, makeLineBetween, makePhotoGrid, makeShape, makeSticky, makeTable, makeVector, shapePath,
+  makeChart, makeFrame, makeFrameFromPath, makeLineBetween, makePhotoGrid, makeShape, makeSticky, makeTable, makeVector, shapePath,
   type AnyElement, type ChartType, type LineElement, type ShapeKind, type TableElement,
 } from "@open-canva/core";
 import { ICONS, pathsOf } from "./icons";
+import { PORTED_SHAPE_SECTIONS, type PortedShape } from "./shape-library";
+import { FRAME_PRESETS, type FramePreset, makeFramePreset } from "./frame-library";
 
 export interface PageSize { width: number; height: number }
 
@@ -31,13 +33,31 @@ const nameOf = (k: ShapeKind) => NAMES[k] ?? named(k);
 
 const outline = (k: ShapeKind) => <svg viewBox="0 0 100 100" className="size-full"><path d={shapePath(k)} fill="currentColor" /></svg>;
 
-const shapes: LibrarySection[] = SHAPE_GROUPS.map((g) => ({
+// Extra shapes ported from OpenCanvas: a single filled path placed as a
+// recolourable vector, previewed in its own view box.
+const vshapeItem = (section: string, sh: PortedShape): LibraryItem => ({
+  key: `vshape:${sh.id}`,
+  label: sh.name,
+  words: `shape ${section} ${sh.kw}`,
+  art: <svg viewBox={`0 0 ${sh.w} ${sh.h}`} className="size-full"><path d={sh.d} fill="currentColor" /></svg>,
+  make: (p) => [makeVector([{ d: sh.d, fill: "currentColor" }], sh.w, sh.h, p.width / 2, p.height / 2, Math.round(unit(p) * 0.28))],
+});
+const portedByTitle = new Map(PORTED_SHAPE_SECTIONS.map((g) => [g.title, g.items.map((sh) => vshapeItem(g.title, sh))]));
+
+const baseShape = (k: ShapeKind, title: string): LibraryItem => ({
+  key: `shape:${k}`, label: nameOf(k), words: `shape ${title}`, art: outline(k),
+  make: (p) => [makeShape(k, p.width / 2, p.height / 2, Math.round(unit(p) * 0.28))],
+});
+// Ported shapes merge into the matching open-canva group, or follow as new groups.
+const baseShapes: LibrarySection[] = SHAPE_GROUPS.map((g) => ({
   title: g.title,
-  items: g.items.map((k) => ({
-    key: `shape:${k}`, label: nameOf(k), words: `shape ${g.title}`, art: outline(k),
-    make: (p) => [makeShape(k, p.width / 2, p.height / 2, Math.round(unit(p) * 0.28))],
-  })),
+  items: [...g.items.map((k) => baseShape(k, g.title)), ...(portedByTitle.get(g.title) ?? [])],
 }));
+const baseTitles = new Set(SHAPE_GROUPS.map((g) => g.title));
+const shapes: LibrarySection[] = [
+  ...baseShapes,
+  ...PORTED_SHAPE_SECTIONS.filter((g) => !baseTitles.has(g.title)).map((g) => ({ title: g.title, items: portedByTitle.get(g.title)! })),
+];
 
 /* ——— lines ——— */
 
@@ -142,13 +162,44 @@ const charts: LibrarySection[] = [{
 
 /* ——— frames, photo grids, sticky notes and icons ——— */
 
-const frames: LibrarySection[] = [{
-  title: "Frames",
-  items: FRAME_SHAPES.map((k) => ({
-    key: `frame:${k}`, label: `${nameOf(k)} frame`, words: "frame photo mask", art: <span className="block size-full opacity-60">{outline(k)}</span>,
-    make: (p) => [makeFrame(k, p.width / 2, p.height / 2, Math.round(unit(p) * 0.38))],
+// Shape sections whose outlines make good photo frames (skip arrows, banners, signs, flowchart…).
+const FRAME_SHAPE_SECTIONS = new Set(["Basic shapes", "Soft shapes", "Organic and patterns", "Stars and badges"]);
+
+// Flat preview of a composite frame preset: each child drawn in the preset's own w×h box.
+const presetArt = (pr: FramePreset) => (
+  <svg viewBox={`0 0 ${pr.w} ${pr.h}`} className="size-full">
+    {pr.children.map((c, i) =>
+      c.role === "slot" ? <rect key={i} x={c.x} y={c.y} width={c.w} height={c.h} fill="#d4d4d8" />
+      : c.role === "vector" ? <path key={i} d={c.d} transform={`translate(${c.x} ${c.y})`} fill={c.fill ?? "#111319"} />
+      : c.shape === "circle" ? <ellipse key={i} cx={c.x + c.w / 2} cy={c.y + c.h / 2} rx={c.w / 2} ry={c.h / 2} fill={c.fill ?? "none"} />
+      : <rect key={i} x={c.x} y={c.y} width={c.w} height={c.h} rx={c.r ?? 0} fill={c.fill ?? "none"} />,
+    )}
+  </svg>
+);
+const frames: LibrarySection[] = [
+  {
+    title: "Frames",
+    items: FRAME_SHAPES.map((k) => ({
+      key: `frame:${k}`, label: `${nameOf(k)} frame`, words: "frame photo mask", art: <span className="block size-full opacity-60">{outline(k)}</span>,
+      make: (p) => [makeFrame(k, p.width / 2, p.height / 2, Math.round(unit(p) * 0.38))],
+    })),
+  },
+  {
+    title: "Photo frames",
+    items: FRAME_PRESETS.map((pr) => ({
+      key: `preset:${pr.id}`, label: pr.name, words: `frame photo ${pr.name}`, fills: true, art: presetArt(pr),
+      make: (p: PageSize) => makeFramePreset(pr, p.width / 2, p.height / 2, Math.round(unit(p) * 0.42)),
+    })),
+  },
+  ...PORTED_SHAPE_SECTIONS.filter((g) => FRAME_SHAPE_SECTIONS.has(g.title)).map((g) => ({
+    title: `${g.title} frames`,
+    items: g.items.map((sh) => ({
+      key: `vframe:${sh.id}`, label: `${sh.name} frame`, words: `frame photo mask ${sh.name} ${sh.kw}`,
+      art: <span className="block size-full opacity-60"><svg viewBox={`0 0 ${sh.w} ${sh.h}`} className="size-full"><path d={sh.d} fill="currentColor" /></svg></span>,
+      make: (p: PageSize) => [makeFrameFromPath(sh.d, sh.w, sh.h, p.width / 2, p.height / 2, Math.round(unit(p) * 0.38))],
+    })),
   })),
-}];
+];
 
 const grids: LibrarySection[] = [{
   title: "Photo grids",

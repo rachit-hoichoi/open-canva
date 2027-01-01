@@ -28,8 +28,8 @@ export function PagesStrip() {
           <div key={p.id} className="group relative shrink-0">
             <button
               onClick={() => setPageIndex(i)}
-              className={`block overflow-hidden rounded-lg border-2 bg-white transition-all ${
-                i === pageIndex ? "border-[var(--brand)]" : "border-[var(--border)] hover:border-fg-subtle"
+              className={`block overflow-hidden rounded-lg border bg-white transition-all ${
+                i === pageIndex ? "border-[var(--brand)] ring-2 ring-[var(--brand)]" : "border-[var(--border)] hover:border-fg-subtle"
               }`}
               style={{ width: W, height: H }}
               aria-label={`Page ${i + 1}`}

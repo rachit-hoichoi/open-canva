@@ -1,8 +1,9 @@
 import type {
-  AnyElement, ChartElement, ChartType, Clip, DesignDoc, FrameElement, ImageElement, LineElement, Page,
+  AnyElement, ChartElement, ChartType, Clip, DesignDoc, FrameElement, GroupElement, ImageElement, LineElement, Page,
   ShapeElement, ShapeKind, TableElement, TextEffect, TextElement, VectorElement, VectorPath, VideoElement,
 } from "./types.ts";
 import { CHART_COLORS } from "../lib/chart.ts";
+import { unionBox } from "../lib/geometry.ts";
 import { readableOn } from "../lib/color.ts";
 import { inkPath } from "../lib/ink.ts";
 import { evenShares } from "../lib/table.ts";
@@ -177,6 +178,18 @@ export function makeFrame(shape: ShapeKind, x: number, y: number, size = 320): F
     shape,
     fill: "#e7e7ee",
   };
+}
+
+/** Wraps existing elements in a group whose box is their union. Children must already be placed. */
+export function makeGroupOf(children: AnyElement[]): GroupElement {
+  const b = unionBox(children) ?? { x: 0, y: 0, w: 0, h: 0, rotation: 0 };
+  return { ...b, id: uid("g"), kind: "group", opacity: 1, childIds: children.map((c) => c.id) };
+}
+
+/** A photo frame clipped to an arbitrary outline (path `d` in a `vw`×`vh` box), sized to that aspect. */
+export function makeFrameFromPath(d: string, vw: number, vh: number, x: number, y: number, size = 320): FrameElement {
+  const h = Math.round((size * vh) / vw);
+  return { ...base(x - size / 2, y - h / 2, size, h), kind: "frame", shape: "rect", fill: "#e7e7ee", clip: { d, vw, vh } };
 }
 
 export const STICKY_COLORS = ["#ffe58a", "#ffc8a2", "#ffb8d2", "#d3c4ff", "#b4d8ff", "#bdeccb", "#ffffff"];

@@ -99,6 +99,8 @@ export interface TextElement extends BaseElement {
   effect: TextEffect;
   /** curve amount in degrees; 0 = straight */
   curve: number;
+  /** Base writing direction for bidi (Arabic/Hebrew). Default "auto" = first strong character. */
+  direction?: "ltr" | "rtl" | "auto";
 }
 
 export type ShapeKind =
@@ -116,6 +118,8 @@ export interface ShapeElement extends BaseElement {
   strokeWidth: number;
   strokeStyle: "solid" | "dashed" | "dotted";
   cornerRadius: number;
+  /** drop shadow in element-local units; used by composite frame presets */
+  shadow?: { dx: number; dy: number; blur: number; color: string };
 }
 
 export type LineCap = "none" | "arrow" | "dot" | "square" | "diamond";
@@ -165,6 +169,8 @@ export interface FrameElement extends BaseElement {
   shape: ShapeKind;
   childId?: string;
   fill: string;
+  /** Arbitrary clip outline (path `d` in its own `vw`×`vh` box); overrides `shape` when set. */
+  clip?: { d: string; vw: number; vh: number };
 }
 
 export interface GroupElement extends BaseElement {
@@ -179,6 +185,8 @@ export interface VectorPath {
   fill?: string;
   stroke?: string;
   strokeWidth?: number;
+  /** fill with the even-odd rule instead of nonzero (filled icons with holes) */
+  evenodd?: boolean;
 }
 
 /** Freehand drawings, signatures and library graphics. */

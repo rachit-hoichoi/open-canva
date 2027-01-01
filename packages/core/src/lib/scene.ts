@@ -35,9 +35,9 @@ export interface GroupOp {
   blend?: "multiply";
   id?: string;
 }
-export interface RectOp { t: "rect"; x: number; y: number; w: number; h: number; r: number; fill?: string; stroke?: Stroke }
+export interface RectOp { t: "rect"; x: number; y: number; w: number; h: number; r: number; fill?: string; stroke?: Stroke; shadow?: Shadow }
 /** `box` is what a gradient fill spans. */
-export interface PathOp { t: "path"; d: string; box: [number, number, number, number]; fill?: string; stroke?: Stroke }
+export interface PathOp { t: "path"; d: string; box: [number, number, number, number]; fill?: string; stroke?: Stroke; evenodd?: boolean; shadow?: Shadow }
 export interface TextOp {
   t: "text";
   text: string;
@@ -54,6 +54,8 @@ export interface TextOp {
   /** radians about (x, y); letters on a curve */
   angle?: number;
   link?: string;
+  /** right-to-left run: renderers shape and anchor it from the right */
+  rtl?: boolean;
 }
 export interface ImageOp {
   t: "image";
@@ -171,7 +173,9 @@ function textOps(el: TextElement, ctx: SceneContext): Op[] {
   const lay = layoutText(el.text, el.spans, p, Math.max(1, el.w - inset * 2 - indent), ctx.measure);
   const room = el.h - inset * 2;
   const y0 = inset + (el.vAlign === "top" ? 0 : el.vAlign === "bottom" ? room - lay.height : (room - lay.height) / 2);
-  const x0 = inset + indent;
+  // RTL keeps the indent gutter (and list marker) on the right; LTR on the left.
+  const rtl = lay.dir === "rtl";
+  const x0 = inset + (rtl ? 0 : indent);
 
   let left = ctx.reveal ?? Infinity;
   let item = 0;
@@ -183,7 +187,9 @@ function textOps(el: TextElement, ctx: SceneContext): Op[] {
       const mark = el.listStyle === "number" ? `${item}.` : "•";
       const w = ctx.measure(mark, font, 0).width;
       const gap = el.fontSize * (el.listStyle === "number" ? 0.28 : 0.45);
-      ops.push({ t: "text", text: mark, x: x0 + (line.runs[0]?.x ?? line.x) - gap - w, y: y0 + line.baseline, width: w, font, spacing: 0, ...effectPaint(el.effect, el.fontSize, el.color) });
+      // LTR: marker in the left gutter, before the first run. RTL: in the right gutter, past the text's right edge.
+      const markX = rtl ? x0 + (el.w - inset * 2 - indent) + gap : x0 + (line.runs[0]?.x ?? line.x) - gap - w;
+      ops.push({ t: "text", text: mark, x: markX, y: y0 + line.baseline, width: w, font, spacing: 0, ...effectPaint(el.effect, el.fontSize, el.color) });
     }
     for (const run of line.runs) {
       if (left <= 0) break;
@@ -195,6 +201,7 @@ function textOps(el: TextElement, ctx: SceneContext): Op[] {
         width: text === run.text ? run.width : ctx.measure(text, run.font, p.letterSpacing).width,
         ...effectPaint(el.effect, run.font.size, run.color),
         underline: run.underline || undefined, strike: run.strike || undefined, link: run.link,
+        rtl: run.rtl || undefined,
       });
     }
   }
@@ -260,9 +267,9 @@ function shapeOps(el: ShapeElement): Op[] {
   if (el.shape === "rounded" || (el.shape === "rect" && el.cornerRadius > 0)) {
     // A CSS border sits inside the box, so the stroke is drawn half its width in.
     const i = el.strokeWidth / 2;
-    return [{ t: "rect", x: i, y: i, w: Math.max(0, el.w - i * 2), h: Math.max(0, el.h - i * 2), r: Math.max(0, el.cornerRadius - i), fill: el.fill, stroke }];
+    return [{ t: "rect", x: i, y: i, w: Math.max(0, el.w - i * 2), h: Math.max(0, el.h - i * 2), r: Math.max(0, el.cornerRadius - i), fill: el.fill, stroke, shadow: el.shadow }];
   }
-  return [{ t: "path", d: scalePath(shapePath(el.shape), el.w / 100, el.h / 100), box: [0, 0, el.w, el.h], fill: el.fill, stroke }];
+  return [{ t: "path", d: scalePath(shapePath(el.shape), el.w / 100, el.h / 100), box: [0, 0, el.w, el.h], fill: el.fill, stroke, shadow: el.shadow }];
 }
 
 /** Where a line runs inside its box, and which way it points at each end. */
@@ -304,7 +311,7 @@ function vectorOps(el: VectorElement): Op[] {
     const fill = p.fill === "none" ? undefined : p.fill;
     const width = p.strokeWidth ?? el.strokeWidth;
     return {
-      t: "path", d: p.d, box: [0, 0, el.vw, el.vh],
+      t: "path", d: p.d, box: [0, 0, el.vw, el.vh], evenodd: p.evenodd,
       fill: fill === "currentColor" ? el.color : fill,
       stroke: stroke && stroke !== "none" && width ? { color: stroke === "currentColor" ? el.color : stroke, width, cap: "round", join: "round" } : undefined,
     };
@@ -337,7 +344,10 @@ export function elementOps(el: AnyElement, ctx: SceneContext): Op[] {
       const child = ctx.childOf?.(el);
       const box = { w: el.w, h: el.h, r: 0 };
       return [{
-        t: "group", m: [1, 0, 0, 1, 0, 0], opacity: 1, clip: scalePath(shapePath(el.shape), el.w / 100, el.h / 100),
+        t: "group", m: [1, 0, 0, 1, 0, 0], opacity: 1,
+        clip: el.clip
+          ? scalePath(el.clip.d, el.w / el.clip.vw, el.h / el.clip.vh)
+          : scalePath(shapePath(el.shape), el.w / 100, el.h / 100),
         ops: [child ? { ...imageOp(child, box), fit: "cover" } : { t: "rect", x: 0, y: 0, ...box, fill: el.fill }],
       }];
     }

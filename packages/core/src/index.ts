@@ -28,6 +28,7 @@ export * from "./lib/color.ts";
 export * from "./lib/gradient.ts";
 export * from "./lib/path.ts";
 export * from "./lib/richtext.ts";
+export * from "./lib/bidi.ts";
 export * from "./lib/layout.ts";
 export * from "./lib/scene.ts";
 export * from "./lib/table.ts";
