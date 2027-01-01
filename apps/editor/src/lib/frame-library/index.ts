@@ -2,7 +2,7 @@
  * Composite decorative photo frames ported from OpenCanvas (Polaroid, matte,
  * film strip, taped photo…). Each preset is a set of decorative shapes/vectors
  * plus one or more image slots, placed as real elements wrapped in a group.
- * Shadows and gradients from the source are dropped / flattened to a solid.
+ * Gradients from the source are flattened to a solid; card drop-shadows are kept.
  */
 import type { AnyElement, ShapeKind } from "@open-canva/core";
 import { makeFrame, makeGroupOf, makeShape, makeVector } from "@open-canva/core";
@@ -15,6 +15,7 @@ interface PresetChild {
   fill?: string;
   r?: number;
   d?: string; vw?: number; vh?: number;
+  shadow?: { dx: number; dy: number; blur: number; color: string };
 }
 export interface FramePreset {
   id: string;
@@ -41,7 +42,8 @@ export function makeFramePreset(preset: FramePreset, cx: number, cy: number, siz
     if (c.role === "vector") {
       return { ...makeVector([{ d: c.d!, fill: "currentColor" }], c.vw!, c.vh!, X + W / 2, Y + H / 2, W, H), color: c.fill ?? "#111319", strokeWidth: 0 };
     }
-    return { ...makeShape(c.shape ?? "rect", 0, 0, 1), x: X, y: Y, w: W, h: H, fill: c.fill ?? "transparent", stroke: "transparent", strokeWidth: 0, cornerRadius: (c.r ?? 0) * scale };
+    const shadow = c.shadow ? { dx: c.shadow.dx * scale, dy: c.shadow.dy * scale, blur: c.shadow.blur * scale, color: c.shadow.color } : undefined;
+    return { ...makeShape(c.shape ?? "rect", 0, 0, 1), x: X, y: Y, w: W, h: H, fill: c.fill ?? "transparent", stroke: "transparent", strokeWidth: 0, cornerRadius: (c.r ?? 0) * scale, shadow };
   });
 
   return [...children, makeGroupOf(children)];

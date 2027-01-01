@@ -99,6 +99,19 @@ const finite = (ops, where) => { for (const o of flat(ops)) for (const [k, v] of
   assert.ok(named.clip && named.clip !== g.clip, "a named-shape frame still clips by its shape");
 }
 
+// ── shape drop shadow: carried through to the draw op (path and rect cases) ──
+{
+  const sh = { dx: 0, dy: 8, blur: 24, color: "#0f172a2e" };
+  const [tri] = C.elementOps({ ...C.makeShape("triangle", 0, 0, 100), shadow: sh }, {});
+  assert.equal(tri.t, "path");
+  assert.deepEqual(tri.shadow, sh, "a path shape carries its shadow");
+  const [card] = C.elementOps({ ...C.makeShape("rect", 0, 0, 100), cornerRadius: 12, shadow: sh }, {});
+  assert.equal(card.t, "rect");
+  assert.deepEqual(card.shadow, sh, "a rounded-rect shape carries its shadow");
+  const [plain] = C.elementOps(C.makeShape("triangle", 0, 0, 100), {});
+  assert.equal(plain.shadow, undefined, "no shadow when none is set");
+}
+
 // ── text effects reach the ops ──
 {
   const t = C.makeText("heading", 0, 0);

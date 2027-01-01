@@ -1,5 +1,5 @@
 import { gradientLine, isGradient, isNeutral, parseColor, parseGradient, placeImage } from "@open-canva/core";
-import type { Mat, Op, PathOp, Stroke, TextOp } from "@open-canva/core";
+import type { Mat, Op, PathOp, Shadow, Stroke, TextOp } from "@open-canva/core";
 import { filterSteps } from "./filters.ts";
 import { cleanFamily } from "./measure.ts";
 
@@ -34,6 +34,16 @@ export const DECORATION = { underline: 0.1, strike: -0.3, weight: 0.055 };
 export function opsToSvg(ops: Op[], o: SvgOptions): string {
   let seq = 0;
   const id = () => `${o.prefix}${(seq++).toString(36)}`;
+
+  // Drop shadow as an feDropShadow filter. ponytail: objectBoundingBox region (-50%..200%)
+  // covers typical frame shadows; a very large offset could clip.
+  const shadowFilter = (sh: Shadow | undefined): [string, string] => {
+    if (!sh || !sh.color || sh.color === "none") return ["", ""];
+    const ref = id();
+    let color = sh.color, opacity = "";
+    if (/^#[0-9a-fA-F]{8}$/.test(color)) { opacity = ` flood-opacity="${n(parseInt(color.slice(7), 16) / 255)}"`; color = color.slice(0, 7); }
+    return [`<filter id="${ref}" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="${n(sh.dx)}" dy="${n(sh.dy)}" stdDeviation="${n(sh.blur / 2)}" flood-color="${color}"${opacity}/></filter>`, ` filter="url(#${ref})"`];
+  };
 
   const fillAttr = (fill: string | undefined, box: PathOp["box"]): [string, string] => {
     if (!fill || fill === "none") return ["", `fill="none"`];
@@ -103,12 +113,14 @@ export function opsToSvg(ops: Op[], o: SvgOptions): string {
       }
       case "rect": {
         const [defs, fill] = fillAttr(op.fill, [op.x, op.y, op.w, op.h]);
+        const [sdef, sfilter] = shadowFilter(op.shadow);
         const r = Math.min(op.r, op.w / 2, op.h / 2);
-        return `${defs}<rect x="${n(op.x)}" y="${n(op.y)}" width="${n(Math.max(0, op.w))}" height="${n(Math.max(0, op.h))}"${r > 0 ? ` rx="${n(r)}"` : ""} ${fill}${strokeAttr(op.stroke)}/>`;
+        return `${defs}${sdef}<rect x="${n(op.x)}" y="${n(op.y)}" width="${n(Math.max(0, op.w))}" height="${n(Math.max(0, op.h))}"${r > 0 ? ` rx="${n(r)}"` : ""} ${fill}${strokeAttr(op.stroke)}${sfilter}/>`;
       }
       case "path": {
         const [defs, fill] = fillAttr(op.fill, op.box);
-        return `${defs}<path d="${esc(op.d)}" ${fill}${op.evenodd ? ` fill-rule="evenodd"` : ""}${strokeAttr(op.stroke)}/>`;
+        const [sdef, sfilter] = shadowFilter(op.shadow);
+        return `${defs}${sdef}<path d="${esc(op.d)}" ${fill}${op.evenodd ? ` fill-rule="evenodd"` : ""}${strokeAttr(op.stroke)}${sfilter}/>`;
       }
       case "text": return text(op);
       case "image": {

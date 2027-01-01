@@ -118,6 +118,8 @@ export interface ShapeElement extends BaseElement {
   strokeWidth: number;
   strokeStyle: "solid" | "dashed" | "dotted";
   cornerRadius: number;
+  /** drop shadow in element-local units; used by composite frame presets */
+  shadow?: { dx: number; dy: number; blur: number; color: string };
 }
 
 export type LineCap = "none" | "arrow" | "dot" | "square" | "diamond";

@@ -35,9 +35,9 @@ export interface GroupOp {
   blend?: "multiply";
   id?: string;
 }
-export interface RectOp { t: "rect"; x: number; y: number; w: number; h: number; r: number; fill?: string; stroke?: Stroke }
+export interface RectOp { t: "rect"; x: number; y: number; w: number; h: number; r: number; fill?: string; stroke?: Stroke; shadow?: Shadow }
 /** `box` is what a gradient fill spans. */
-export interface PathOp { t: "path"; d: string; box: [number, number, number, number]; fill?: string; stroke?: Stroke; evenodd?: boolean }
+export interface PathOp { t: "path"; d: string; box: [number, number, number, number]; fill?: string; stroke?: Stroke; evenodd?: boolean; shadow?: Shadow }
 export interface TextOp {
   t: "text";
   text: string;
@@ -263,9 +263,9 @@ function shapeOps(el: ShapeElement): Op[] {
   if (el.shape === "rounded" || (el.shape === "rect" && el.cornerRadius > 0)) {
     // A CSS border sits inside the box, so the stroke is drawn half its width in.
     const i = el.strokeWidth / 2;
-    return [{ t: "rect", x: i, y: i, w: Math.max(0, el.w - i * 2), h: Math.max(0, el.h - i * 2), r: Math.max(0, el.cornerRadius - i), fill: el.fill, stroke }];
+    return [{ t: "rect", x: i, y: i, w: Math.max(0, el.w - i * 2), h: Math.max(0, el.h - i * 2), r: Math.max(0, el.cornerRadius - i), fill: el.fill, stroke, shadow: el.shadow }];
   }
-  return [{ t: "path", d: scalePath(shapePath(el.shape), el.w / 100, el.h / 100), box: [0, 0, el.w, el.h], fill: el.fill, stroke }];
+  return [{ t: "path", d: scalePath(shapePath(el.shape), el.w / 100, el.h / 100), box: [0, 0, el.w, el.h], fill: el.fill, stroke, shadow: el.shadow }];
 }
 
 /** Where a line runs inside its box, and which way it points at each end. */
