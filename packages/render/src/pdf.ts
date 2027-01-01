@@ -19,7 +19,7 @@ const n = (v: number) => (Number.isFinite(v) ? +v.toFixed(3) : 0).toString();
 const hex16 = (s: string) => [...Array(s.length).keys()].map((i) => s.charCodeAt(i).toString(16).padStart(4, "0")).join("");
 const literal = (s: string) => `(${s.replace(/[\\()]/g, "\\$&").replace(/[^\x20-\x7e]/g, "")})`;
 
-interface PlacedText { text: string; m: Mat; size: number; width: number }
+interface PlacedText { text: string; m: Mat; size: number; width: number; rtl?: boolean }
 interface PlacedLink { to: string; box: [number, number, number, number] }
 
 /** Collects words and links in page units, following every nested group. */
@@ -51,9 +51,13 @@ export function readable(ops: Op[], elements: AnyElement[]): { words: PlacedText
         const a = o.angle ?? 0, c = Math.cos(a), s = Math.sin(a);
         const at = multiply(m, [c, s, -s, c, o.x, o.y]);
         // Word by word, so a selection lands on the word that is drawn there.
+        // An RTL run is pure one-direction, so its visual layout is the logical
+        // string mirrored: place each word at width − before − wordWidth.
         for (const w of o.text.matchAll(/\S+\s*/g)) {
           const before = w.index ? measure(o.text.slice(0, w.index), o.font, o.spacing).width : 0;
-          words.push({ text: w[0], m: multiply(at, [1, 0, 0, 1, before, 0]), size: o.font.size, width: measure(w[0], o.font, o.spacing).width });
+          const wWidth = measure(w[0], o.font, o.spacing).width;
+          const dx = o.rtl ? o.width - before - wWidth : before;
+          words.push({ text: w[0], m: multiply(at, [1, 0, 0, 1, dx, 0]), size: o.font.size, width: wWidth, rtl: o.rtl });
         }
       }
     }
@@ -184,19 +188,30 @@ export async function makePdf(doc: DesignDoc, pages: Page[], o: PdfOptions = {})
       const toPdf: Mat = [k, 0, 0, -k, margin, H - margin];
       s += "BT 3 Tr\n";
       for (const w of words) {
-        // ponytail: per-grapheme placement; RTL/Arabic PDF export isn't reshaped here yet — canvas/SVG are. Fix with real bidi layout if PDF RTL is needed.
+        // The visible text is the page raster (already correct for every script);
+        // this invisible layer (3 Tr) exists only for search, copy and selection.
+        // ponytail: no contextual shaping — invisible glyphs need none. RTL places
+        // each glyph at its visual x from the right, keeping logical stream order
+        // so copy/search read correctly.
         const gs = graphemes(w.text), advance = w.width / gs.length;
         const zoom = (advance / (w.size * 0.5)) * 100;
         if (!(zoom > 0) || !Number.isFinite(zoom)) continue;
-        for (let a = 0; a < gs.length;) {
-          const font = codes.get(gs[a]).font;
-          let b = a, bytes = "";
-          while (b < gs.length) { const c = codes.get(gs[b]); if (c.font !== font) break; bytes += c.code.toString(16).padStart(2, "0"); b++; }
-          // Text space has y up, the page has y down.
-          const m = multiply(multiply(toPdf, w.m), [1, 0, 0, -1, a * advance, 0]);
+        const emit = (bytes: string, font: number, x: number) => {
+          const m = multiply(multiply(toPdf, w.m), [1, 0, 0, -1, x, 0]); // text space y up, page y down
           used.add(font); fontId(font);
           s += `/F${font} ${n(w.size)} Tf ${n(zoom)} Tz ${[m[0], m[1], m[2], m[3]].map((v) => +v.toFixed(5)).join(" ")} ${n(m[4])} ${n(m[5])} Tm <${bytes}> Tj\n`;
-          a = b;
+        };
+        if (w.rtl) {
+          // one glyph per Tj so each sits at its mirrored x; stream order stays logical
+          for (let a = 0; a < gs.length; a++) { const c = codes.get(gs[a]); emit(c.code.toString(16).padStart(2, "0"), c.font, w.width - (a + 1) * advance); }
+        } else {
+          for (let a = 0; a < gs.length;) {
+            const font = codes.get(gs[a]).font;
+            let b = a, bytes = "";
+            while (b < gs.length) { const c = codes.get(gs[b]); if (c.font !== font) break; bytes += c.code.toString(16).padStart(2, "0"); b++; }
+            emit(bytes, font, a * advance);
+            a = b;
+          }
         }
       }
       s += "ET\n";
