@@ -16,7 +16,8 @@
     "test": "node --experimental-strip-types --test \"src/**/*.test.mjs\""
   },
   "dependencies": {
-    "bidi-js": "^1.1.0"
+    "bidi-js": "^1.1.0",
+    "linebreak": "^1.1.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

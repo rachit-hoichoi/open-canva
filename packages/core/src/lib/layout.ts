@@ -1,5 +1,6 @@
 import type { SpanStyle, TextAlign, TextElement, TextSpan } from "../model/types.ts";
 import { type Direction, containsRtl, detectDirection, embeddingLevels, reorderByLevels } from "./bidi.ts";
+import { breakOpportunities, trimEndIndex } from "./linebreak.ts";
 import { applyCase, runsIn } from "./richtext.ts";
 
 /**
@@ -182,21 +183,27 @@ export function layoutText(
     let to = text.indexOf("\n", from);
     if (to < 0) to = text.length;
 
-    let lineStart = from, used = 0, hasWord = false;
-    for (const t of tokenize(text, from, to)) {
-      const w = widthOf(t.start, t.end);
-      if (t.space) { used += w; continue; }
-      if (hasWord && used + w > maxWidth + 0.05) { emit(lineStart, t.start, true); lineStart = t.start; used = 0; }
-      if (w > maxWidth + 0.05 && t.end - t.start > 1) {
-        // One word wider than the box: break it between characters.
-        let at = t.start;
-        for (const g of graphemes(text.slice(t.start, t.end))) {
+    // Wrap at UAX #14 opportunities (spaces, hyphens, CJK, …), not just spaces.
+    // Trailing spaces of a segment hang, so they don't count toward the fit.
+    let lineStart = from, used = 0, segStart = from;
+    for (const bo of breakOpportunities(text.slice(from, to))) {
+      const segEnd = from + bo.position;
+      if (segEnd <= segStart) continue;
+      const visEnd = trimEndIndex(text, segStart, segEnd);
+      const visW = widthOf(segStart, visEnd);
+      const fullW = visEnd === segEnd ? visW : widthOf(segStart, segEnd);
+      if (lineStart < segStart && used + visW > maxWidth + 0.05) { emit(lineStart, segStart, true); lineStart = segStart; used = 0; }
+      if (lineStart === segStart && visW > maxWidth + 0.05) {
+        // One segment wider than the box: break it between grapheme clusters.
+        let at = segStart, acc = 0;
+        for (const g of graphemes(text.slice(segStart, visEnd))) {
           const gw = widthOf(at, at + g.length);
-          if (used + gw > maxWidth + 0.05 && at > lineStart) { emit(lineStart, at, true); lineStart = at; used = 0; }
-          used += gw; at += g.length;
+          if (acc + gw > maxWidth + 0.05 && at > lineStart) { emit(lineStart, at, true); lineStart = at; acc = 0; }
+          acc += gw; at += g.length;
         }
-      } else used += w;
-      hasWord = true;
+        used = acc + (fullW - visW);
+      } else used += fullW;
+      segStart = segEnd;
     }
     emit(lineStart, to, false);
     from = to + 1;
