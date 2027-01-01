@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChartColumn, Frame, LayoutGrid, Minus, Shapes, Smile, StickyNote, Table } from "lucide-react";
 import { LIBRARY, libraryItem, searchLibrary, type LibraryItem, type LibraryView } from "@/lib/elementLibrary";
 import { useEditor } from "@/store/editor";
+import { IconsView } from "./IconsView";
 import { PanelHeader, PanelSearch, SectionRow } from "./PanelChrome";
 
 const VIEWS: { id: LibraryView; label: string; icon: React.ReactNode; hint?: string; cols: 2 | 3 | 5 }[] = [
@@ -22,8 +23,10 @@ function add(item: LibraryItem, svg: SVGSVGElement | null) {
   const s = useEditor.getState();
   const els = item.make({ width: s.doc.width, height: s.doc.height }, svg);
   if (!els.length) return;
-  if (item.fills || els.length > 1) s.addElements(els);
-  else s.addElement(els[0]);
+  if (item.fills || els.length > 1) {
+    const group = els.find((e) => e.kind === "group");
+    s.addElements(els, group ? [group.id] : undefined);
+  } else s.addElement(els[0]);
   useEditor.setState((x) => ({ recents: [item.key, ...x.recents.filter((k) => k !== item.key)].slice(0, 10) }));
   // a chart is of no use until it shows someone's own numbers
   if (els[0].kind === "chart" && useEditor.getState().sidePanel !== "data") s.setSidePanel("data");
@@ -38,7 +41,8 @@ export function ElementsPanel() {
   const [q, setQ] = useState("");
   const recents = useEditor((s) => s.recents);
   const query = q.trim();
-  const found = useMemo(() => (query ? searchLibrary(query, view ?? undefined) : null), [query, view]);
+  // Icons have their own lazy-loaded view (28k icons, fetched per library), so they skip the generic search.
+  const found = useMemo(() => (query && view !== "icons" ? searchLibrary(query, view ?? undefined) : null), [query, view]);
   const at = VIEWS.find((v) => v.id === view);
   const recent = recents.map(libraryItem).filter((i): i is LibraryItem => !!i).slice(0, 5);
 
@@ -50,7 +54,8 @@ export function ElementsPanel() {
       {at?.hint && !query && <p className="px-4 pb-3 text-[13px] text-fg-subtle">{at.hint}</p>}
 
       <div className="scrollbar-slim flex-1 overflow-y-auto pb-6">
-        {sections?.map((s) => <Tiles key={s.title} title={s.title} items={s.items} cols={at?.cols ?? (wide(s.items[0].key) ? 3 : 5)} alone={!found && sections.length === 1} />)}
+        {view === "icons" && <IconsView query={query} />}
+        {view !== "icons" && sections?.map((s) => <Tiles key={s.title} title={s.title} items={s.items} cols={at?.cols ?? (wide(s.items[0].key) ? 3 : 5)} alone={!found && sections.length === 1} />)}
         {found && !found.length && <p className="px-4 py-8 text-center text-[13px] text-fg-subtle">Nothing here is called “{query}”.</p>}
 
         {!sections && (

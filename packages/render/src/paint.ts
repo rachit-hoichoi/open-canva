@@ -76,14 +76,15 @@ export function paintOps(ctx: Ctx2D, ops: Op[], image: ImageLookup) {
     c.lineJoin = s.join ?? "miter";
     c.setLineDash(s.dash ?? []);
   };
-  const shape = (c: Ctx2D, p: Path2D, fill: string | undefined, stroke: Stroke | undefined, box: PathOp["box"]) => {
-    if (fill && fill !== "none" && fill !== "transparent") { setFill(c, fill, box); c.fill(p); }
+  const shape = (c: Ctx2D, p: Path2D, fill: string | undefined, stroke: Stroke | undefined, box: PathOp["box"], evenodd = false) => {
+    if (fill && fill !== "none" && fill !== "transparent") { setFill(c, fill, box); c.fill(p, evenodd ? "evenodd" : "nonzero"); }
     if (stroke && stroke.width > 0) { setStroke(c, stroke); c.stroke(p); }
   };
 
   const glyphs = (c: Ctx2D, t: TextOp, mode: "fill" | "stroke", x: number, y: number) => {
     const put = (s: string, px: number) => (mode === "fill" ? c.fillText(s, px, y) : c.strokeText(s, px, y));
-    if (!t.spacing || hasLetterSpacing(c)) { put(t.text, x); return; }
+    // RTL (and complex) runs must stay whole so the shaper joins and orders them.
+    if (!t.spacing || hasLetterSpacing(c) || t.rtl) { put(t.text, x); return; }
     let px = x;
     for (const ch of t.text) { put(ch, px); px += c.measureText(ch).width + t.spacing; }
   };
@@ -98,6 +99,7 @@ export function paintOps(ctx: Ctx2D, ops: Op[], image: ImageLookup) {
     c.font = fontCss(t.font);
     c.textBaseline = "alphabetic";
     c.textAlign = "left";
+    c.direction = t.rtl ? "rtl" : "ltr";
     if (hasLetterSpacing(c)) c.letterSpacing = `${t.spacing}px`;
     for (const s of [...(t.shadows ?? [])].reverse()) {
       if (s.blur <= 0) {
@@ -212,7 +214,7 @@ export function paintOps(ctx: Ctx2D, ops: Op[], image: ImageLookup) {
           shape(c, p, op.fill, op.stroke, [op.x, op.y, op.w, op.h]);
           break;
         }
-        case "path": shape(c, new Path2D(op.d), op.fill, op.stroke, op.box); break;
+        case "path": shape(c, new Path2D(op.d), op.fill, op.stroke, op.box, op.evenodd); break;
         case "text": text(c, op); break;
         case "image": picture(c, op); break;
       }

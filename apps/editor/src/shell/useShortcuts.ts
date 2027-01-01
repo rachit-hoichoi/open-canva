@@ -224,6 +224,18 @@ export function useShortcuts() {
         return;
       }
 
+      // ——— arrows flip pages when nothing is selected (still docs) ———
+      // A selected element is nudged above, and a video doc steps the playhead
+      // with Left/Right earlier; otherwise arrows move through the pages, as
+      // people expect of a slide strip.
+      if (!s.doc.video && !s.selection.length && e.key.startsWith("Arrow")) {
+        const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+        const target = Math.max(0, Math.min(s.doc.pages.length - 1, s.pageIndex + delta));
+        if (target !== s.pageIndex) s.setPageIndex(target);
+        e.preventDefault();
+        return;
+      }
+
       // ——— zoom ———
       if (mod && (e.key === "=" || e.key === "+")) { s.zoomBy(1.2); e.preventDefault(); return; }
       if (mod && e.key === "-") { s.zoomBy(1 / 1.2); e.preventDefault(); return; }

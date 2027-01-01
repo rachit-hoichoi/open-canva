@@ -37,7 +37,7 @@ export interface GroupOp {
 }
 export interface RectOp { t: "rect"; x: number; y: number; w: number; h: number; r: number; fill?: string; stroke?: Stroke }
 /** `box` is what a gradient fill spans. */
-export interface PathOp { t: "path"; d: string; box: [number, number, number, number]; fill?: string; stroke?: Stroke }
+export interface PathOp { t: "path"; d: string; box: [number, number, number, number]; fill?: string; stroke?: Stroke; evenodd?: boolean }
 export interface TextOp {
   t: "text";
   text: string;
@@ -54,6 +54,8 @@ export interface TextOp {
   /** radians about (x, y); letters on a curve */
   angle?: number;
   link?: string;
+  /** right-to-left run: renderers shape and anchor it from the right */
+  rtl?: boolean;
 }
 export interface ImageOp {
   t: "image";
@@ -195,6 +197,7 @@ function textOps(el: TextElement, ctx: SceneContext): Op[] {
         width: text === run.text ? run.width : ctx.measure(text, run.font, p.letterSpacing).width,
         ...effectPaint(el.effect, run.font.size, run.color),
         underline: run.underline || undefined, strike: run.strike || undefined, link: run.link,
+        rtl: run.rtl || undefined,
       });
     }
   }
@@ -304,7 +307,7 @@ function vectorOps(el: VectorElement): Op[] {
     const fill = p.fill === "none" ? undefined : p.fill;
     const width = p.strokeWidth ?? el.strokeWidth;
     return {
-      t: "path", d: p.d, box: [0, 0, el.vw, el.vh],
+      t: "path", d: p.d, box: [0, 0, el.vw, el.vh], evenodd: p.evenodd,
       fill: fill === "currentColor" ? el.color : fill,
       stroke: stroke && stroke !== "none" && width ? { color: stroke === "currentColor" ? el.color : stroke, width, cap: "round", join: "round" } : undefined,
     };
@@ -337,7 +340,10 @@ export function elementOps(el: AnyElement, ctx: SceneContext): Op[] {
       const child = ctx.childOf?.(el);
       const box = { w: el.w, h: el.h, r: 0 };
       return [{
-        t: "group", m: [1, 0, 0, 1, 0, 0], opacity: 1, clip: scalePath(shapePath(el.shape), el.w / 100, el.h / 100),
+        t: "group", m: [1, 0, 0, 1, 0, 0], opacity: 1,
+        clip: el.clip
+          ? scalePath(el.clip.d, el.w / el.clip.vw, el.h / el.clip.vh)
+          : scalePath(shapePath(el.shape), el.w / 100, el.h / 100),
         ops: [child ? { ...imageOp(child, box), fit: "cover" } : { t: "rect", x: 0, y: 0, ...box, fill: el.fill }],
       }];
     }

@@ -184,6 +184,7 @@ export async function makePdf(doc: DesignDoc, pages: Page[], o: PdfOptions = {})
       const toPdf: Mat = [k, 0, 0, -k, margin, H - margin];
       s += "BT 3 Tr\n";
       for (const w of words) {
+        // ponytail: per-grapheme placement; RTL/Arabic PDF export isn't reshaped here yet — canvas/SVG are. Fix with real bidi layout if PDF RTL is needed.
         const gs = graphemes(w.text), advance = w.width / gs.length;
         const zoom = (advance / (w.size * 0.5)) * 100;
         if (!(zoom > 0) || !Number.isFinite(zoom)) continue;

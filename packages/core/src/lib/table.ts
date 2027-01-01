@@ -9,7 +9,7 @@ const paragraph = (el: TableElement, r: number, c: number): ParagraphStyle => {
     fontFamily: el.fontFamily, fontSize: el.fontSize, fontWeight: cell.bold ?? head ? 700 : 400,
     italic: !!cell.italic, underline: false, strikethrough: false,
     color: cell.color ?? (head ? el.headerColor : el.color), align: cell.align ?? "left",
-    lineHeight: 1.3, letterSpacing: 0, textCase: "none",
+    lineHeight: 1.3, letterSpacing: 0, textCase: "none", direction: "auto",
   };
 };
 
